@@ -1,0 +1,21 @@
+# Contract Hub: one container for notes, meetings, contacts, links, files, tasks,
+# timesheet and pay. Values in ${...} come from the stack's .env file.
+name: contract-hub
+
+services:
+  contract-hub:
+    image: ghcr.io/ydorb-design/contract-hub:latest
+    pull_policy: always
+    container_name: contract-hub
+    restart: unless-stopped
+    ports:
+      - "${HUB_PORT:-7091}:8080"
+    environment:
+      - TZ=${TZ:-Australia/Hobart}
+      - APP_PASSWORD=${APP_PASSWORD}
+      - SECRET_KEY=${SECRET_KEY}
+      - AGENCY_NAME=${AGENCY_NAME:-NRI/Pragma}
+      - CLIENT_NAME=${CLIENT_NAME:-Client TBC}
+      - MAX_UPLOAD_MB=${MAX_UPLOAD_MB:-200}
+    volumes:
+      - ${HUB_DATA:-/mnt/user/appdata/contract-hub}:/data

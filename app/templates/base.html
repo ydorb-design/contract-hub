@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{% endblock %}{% if s %} · {{ s.client_name }}{% endif %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%233b5bdb'/><path d='M9 16h14M16 9v14' stroke='white' stroke-width='3' stroke-linecap='round'/></svg>">
+</head>
+<body>
+{% set nav = [
+  ('dashboard', 'Overview', url_for('dashboard')),
+  ('timesheet', 'Timesheet', url_for('timesheet')),
+  ('pay', 'Pay', url_for('pay')),
+  ('tasks', 'Tasks', url_for('tasks')),
+  ('notes', 'Notes & meetings', url_for('notes')),
+  ('contacts', 'Contacts', url_for('simple_list', kind='contacts')),
+  ('links', 'Links', url_for('simple_list', kind='links')),
+  ('files', 'Files', url_for('files')),
+] %}
+{% set section = (request.view_args or {}).get('kind') if request.endpoint in ('simple_list',) else request.endpoint %}
+<div class="shell">
+  <aside class="sidebar">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <a class="brand" href="{{ url_for('dashboard') }}">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-text">
+        <strong>{{ s.client_name }}</strong>
+        <small>via {{ s.agency_name }}</small>
+      </span>
+    </a>
+
+    <form class="search" action="{{ url_for('search') }}" role="search">
+      <label class="sr-only" for="global-q">Search everything</label>
+      <input id="global-q" name="q" type="search" placeholder="Search everything" value="{{ request.args.get('q', '') if request.endpoint == 'search' else '' }}">
+    </form>
+
+    <nav aria-label="Main">
+      <ul>
+      {% for key, label, href in nav %}
+        {% set active = section == key or (key == 'notes' and request.endpoint in ('note_view', 'note_edit')) or (key == 'timesheet' and request.endpoint in ('time_edit', 'time_report'))  %}
+        <li><a href="{{ href }}" {% if active %}aria-current="page"{% endif %}>{{ label }}</a></li>
+      {% endfor %}
+        <li class="show-sm"><a href="{{ url_for('settings_page') }}" {% if request.endpoint == 'settings_page' %}aria-current="page"{% endif %}>Settings</a></li>
+      </ul>
+    </nav>
+
+    <div class="timer {% if timer_elapsed is not none %}is-running{% endif %}">
+      {% if timer_elapsed is not none %}
+        <div class="timer-head">
+          <span class="dot" aria-hidden="true"></span>
+          <span class="timer-clock" data-elapsed="{{ timer_elapsed }}" aria-live="off">0:00:00</span>
+        </div>
+        <p class="timer-meta">{{ s.timer_activity or 'No activity' }}{% if s.timer_description %} · {{ s.timer_description }}{% endif %}</p>
+        <form method="post" action="{{ url_for('timer_stop') }}">
+          <button class="btn btn-primary btn-block">Stop and log</button>
+        </form>
+        <form method="post" action="{{ url_for('timer_discard') }}" data-confirm="Discard the running timer without logging it?">
+          <button class="btn-link small">Discard</button>
+        </form>
+      {% else %}
+        <form method="post" action="{{ url_for('timer_start') }}" class="stack-sm">
+          <label class="sr-only" for="timer-activity">Activity</label>
+          <select id="timer-activity" name="activity">
+            {% for a in activity_list %}<option>{{ a }}</option>{% endfor %}
+          </select>
+          <label class="sr-only" for="timer-desc">What are you working on?</label>
+          <input id="timer-desc" name="description" placeholder="Working on…">
+          <button class="btn btn-block">Start timer</button>
+        </form>
+      {% endif %}
+    </div>
+
+    <div class="sidebar-foot">
+      <a class="hide-sm" href="{{ url_for('settings_page') }}" {% if request.endpoint == 'settings_page' %}aria-current="page"{% endif %}>Settings</a>
+      {% if auth_enabled %}
+      <form method="post" action="{{ url_for('logout') }}"><button class="btn-link">Log out</button></form>
+      {% endif %}
+    </div>
+  </aside>
+
+  <main class="main" id="main">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for cat, msg in messages %}
+        <div class="toast {% if cat == 'error' %}toast-error{% endif %}" role="status">{{ msg }}</div>
+      {% endfor %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+</div>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

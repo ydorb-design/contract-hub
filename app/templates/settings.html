@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<header class="page-head"><div><h1>Settings</h1><p class="muted">Contract details, pay and timesheet info</p></div></header>
+<form method="post" class="stack">
+  {% for group, fields in groups %}
+  <section class="card">
+    <div class="card-head"><h2>{{ group }}</h2></div>
+    <div class="form-grid settings-grid">
+      {% for key, label in fields %}
+      {% if key in selects %}
+      <div class="field"><label for="s-{{ key }}">{{ label }}</label>
+        <select id="s-{{ key }}" name="{{ key }}">{% for v, l in selects[key] %}<option value="{{ v }}" {% if s[key] == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+      {% elif key in textareas %}
+      <div class="field span-2"><label for="s-{{ key }}">{{ label }}</label><textarea id="s-{{ key }}" name="{{ key }}" rows="{{ 6 if key == 'activities' else 3 }}">{{ s[key] }}</textarea></div>
+      {% else %}
+      <div class="field"><label for="s-{{ key }}">{{ label }}</label>
+        <input id="s-{{ key }}" name="{{ key }}" value="{{ s[key] }}"
+          {% if key in ('hourly_rate', 'rounding_minutes', 'week_target_hours', 'super_rate') %}type="number" step="any" min="0" inputmode="decimal"{% endif %}
+          {% if key in ('contract_start', 'contract_end', 'pay_period_start') %}type="date"{% endif %}>
+        {% if key == 'pay_period_start' %}<span class="hint">Any start date of a past pay period (check a payslip). Blank uses the contract start.</span>{% endif %}
+        {% if key == 'super_rate' %}<span class="hint">12% is the Super Guarantee rate from 1 July 2025.</span>{% endif %}
+        {% if key == 'hourly_rate' %}<span class="hint">For a day rate, divide by the hours in a day (e.g. $880 ÷ 8 = $110).</span>{% endif %}
+        {% if key == 'timesheet_due' %}<span class="hint">Shown on reminders, e.g. "Monday 12pm".</span>{% endif %}</div>
+      {% endif %}
+      {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+  <div class="sticky-save"><button class="btn btn-primary">Save settings</button></div>
+</form>
+
+<section class="card">
+  <div class="card-head"><h2>Starter content</h2></div>
+  <p>Load a starter file (settings, notes, contacts, links and tasks).
+  {% if s.starter_imported %}Last imported {{ s.starter_imported[:10] | au_date }}. Importing again only adds what's missing and won't overwrite settings you've changed.{% else %}Nothing imported yet.{% endif %}</p>
+  <form method="post" action="{{ url_for('starter_import_route') }}" enctype="multipart/form-data" class="form-inline" style="margin-top: 12px">
+    <div class="field grow"><label for="starter-file">Starter file (.json)</label>
+      <input id="starter-file" type="file" name="starter" accept=".json,application/json"></div>
+    <button class="btn">Import</button>
+  </form>
+  {% if starter_in_data %}<p class="hint" style="margin-top: 8px">A starter.json is also in the data folder. Import with no file chosen to use it.</p>{% endif %}
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Backup</h2></div>
+  <p>Download everything (database and uploaded files) as a zip. Your Unraid appdata backup covers this too, this is just a quick manual copy.</p>
+  <a class="btn" href="{{ url_for('backup') }}">Download backup</a>
+</section>
+{% endblock %}

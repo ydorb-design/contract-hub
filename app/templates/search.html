@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Search{% endblock %}
+{% block content %}
+<header class="page-head"><div><h1>Search</h1>{% if q %}<p class="muted">Results for “{{ q }}”</p>{% endif %}</div></header>
+<form class="toolbar-search wide"><label class="sr-only" for="sq">Search everything</label>
+  <input id="sq" type="search" name="q" value="{{ q }}" placeholder="Search notes, tasks, contacts, links, files and time" autofocus></form>
+{% set ns = namespace(any=false) %}
+{% for group, items in results.items() if items %}
+  {% set ns.any = true %}
+  <section class="card flush">
+    <h2 class="group-title">{{ group }} <span class="count">{{ items | length }}</span></h2>
+    <ul class="list">
+      {% for href, title, meta in items %}
+      <li class="list-row"><div class="grow"><a class="row-title" href="{{ href }}" {% if group == 'Links' %}target="_blank" rel="noopener noreferrer"{% endif %}>{{ title }}</a>
+        {% if meta %}<span class="row-meta">{{ meta }}</span>{% endif %}</div></li>
+      {% endfor %}
+    </ul>
+  </section>
+{% endfor %}
+{% if q and not ns.any %}<p class="card empty">Nothing found.</p>{% endif %}
+{% endblock %}

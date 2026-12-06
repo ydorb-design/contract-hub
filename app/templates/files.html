@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Files{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><h1>Files</h1><p class="muted">Briefs, contracts, research, exports</p></div>
+</header>
+
+<p class="callout callout-info">Keep client and NRI confidential files in their approved storage (e.g. NRI OneDrive or SharePoint), not here. This is for your own admin: payslips, signed copies of your own paperwork, notes.</p>
+
+<section class="card">
+  <form method="post" enctype="multipart/form-data" class="upload stack">
+    <label class="dropzone" for="file-input">
+      <input id="file-input" type="file" name="files" multiple>
+      <strong>Drop files here or choose files</strong>
+      <span class="muted small" data-file-label>Up to {{ config.MAX_CONTENT_LENGTH // 1048576 }} MB per upload</span>
+    </label>
+    <div class="form-inline">
+      <div class="field"><label for="category">Folder <span class="muted">(optional)</span></label>
+        <input id="category" name="category" list="file-cats" placeholder="e.g. Contract, Research">
+        <datalist id="file-cats">{% for c in cats %}<option value="{{ c }}">{% endfor %}</datalist></div>
+      <div class="field grow"><label for="fnotes">Note <span class="muted">(optional)</span></label><input id="fnotes" name="notes"></div>
+      <button class="btn btn-primary">Upload</button>
+    </div>
+  </form>
+</section>
+
+<div class="toolbar">
+  <form class="toolbar-search"><label class="sr-only" for="fq">Search files</label>
+    <input id="fq" type="search" name="q" value="{{ q }}" placeholder="Search files"></form>
+</div>
+
+<section class="card flush">
+  {% if rows %}
+  <table class="table table-stack">
+    <thead><tr><th>Name</th><th>Folder</th><th class="num">Size</th><th>Added</th><th><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>
+    {% for f in rows %}
+    <tr>
+      <td data-label="Name" class="primary-cell"><a href="{{ url_for('file_download', fid=f.id, view=1) }}" target="_blank" rel="noopener">{{ f.original_name }}</a>
+        {% if f.notes %}<span class="row-meta">{{ f.notes }}</span>{% endif %}</td>
+      <td data-label="Folder">{{ f.category or '' }}</td>
+      <td class="num nowrap" data-label="Size">{{ f.size | filesize }}</td>
+      <td class="nowrap" data-label="Added">{{ f.uploaded_at[:10] | au_date }}</td>
+      <td class="actions nowrap" data-label="">
+        <a href="{{ url_for('file_download', fid=f.id) }}">Download</a>
+        <form method="post" action="{{ url_for('file_delete', fid=f.id) }}" data-confirm="Delete {{ f.original_name }}?">
+          <button class="btn-link danger">Delete</button></form>
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">{% if q %}Nothing matches “{{ q }}”.{% else %}No files yet.{% endif %}</p>
+  {% endif %}
+</section>
+{% endblock %}

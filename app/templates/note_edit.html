@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}{{ n.title if n else 'New ' ~ ({'note': 'note', 'meeting': 'meeting note', 'doc': 'doc'}[kind] if kind in kinds else 'note') }}{% endblock %}
+{% block content %}
+{% set k = n.kind if n else (kind if kind in kinds else 'note') %}
+<header class="page-head">
+  <div><p class="eyebrow"><a href="{{ url_for('notes') }}">Notes &amp; meetings</a></p>
+    <h1>{{ 'Edit' if n else 'New' }} {{ {'note': 'note', 'meeting': 'meeting note', 'doc': 'doc'}[k] }}</h1></div>
+</header>
+<form method="post" class="card stack note-form">
+  <div class="form-grid">
+    <div class="field span-3"><label for="title">Title</label>
+      <input id="title" name="title" value="{{ n.title if n else '' }}" required autofocus
+        placeholder="{{ 'e.g. Sprint planning' if k == 'meeting' else 'Title' }}"></div>
+    <div class="field"><label for="kind">Type</label>
+      <select id="kind" name="kind">{% for key, label in kinds.items() %}<option value="{{ key }}" {% if key == k %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="note_date">Date</label><input id="note_date" type="date" name="note_date" value="{{ n.note_date if n else today_iso }}"></div>
+    <div class="field span-2"><label for="attendees">Attendees</label><input id="attendees" name="attendees" value="{{ n.attendees if n else '' }}" placeholder="Names, comma separated"></div>
+    <div class="field span-2"><label for="tags">Tags</label><input id="tags" name="tags" value="{{ n.tags if n else '' }}" placeholder="e.g. onboarding, research"></div>
+  </div>
+  <div class="field">
+    <div class="label-row"><label for="body">Content</label><span class="muted small">Markdown: <code>## Heading</code>, <code>- list</code>, <code>- [ ] action</code>, <code>**bold**</code>, <code>[link](https://…)</code></span></div>
+    <textarea id="body" name="body" rows="22" class="mono">{{ n.body if n else template_body }}</textarea>
+  </div>
+  <div class="form-foot">
+    <label class="check-label"><input type="checkbox" name="pinned" {% if n and n.pinned %}checked{% endif %}> Pin to top</label>
+    <div class="grow"></div>
+    <a class="btn" href="{{ url_for('note_view', nid=n.id) if n else url_for('notes') }}">Cancel</a>
+    <button class="btn btn-primary">Save</button>
+  </div>
+</form>
+{% endblock %}

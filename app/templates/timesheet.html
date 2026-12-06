@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}Timesheet{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <p class="eyebrow">Week of {{ ws | au_date }}</p>
+    <h1>Timesheet</h1>
+  </div>
+  <div class="head-actions week-nav">
+    <a class="btn" href="{{ url_for('timesheet', week=prev_week) }}" aria-label="Previous week">&larr;<span class="hide-sm">&nbsp;Previous</span></a>
+    <a class="btn" href="{{ url_for('timesheet') }}">This week</a>
+    <a class="btn" href="{{ url_for('timesheet', week=next_week) }}" aria-label="Next week"><span class="hide-sm">Next&nbsp;</span>&rarr;</a>
+  </div>
+</header>
+
+<section class="stats stats-3">
+  <div class="stat"><span class="stat-label">Total</span><span class="stat-value">{{ total | hm }}<small> h</small></span>
+    <div class="meter"><span style="width: {{ [100, (total / target * 100) if target else 0] | min }}%"></span></div>
+    <span class="stat-sub">of {{ target | hrs }} h target</span></div>
+  <div class="stat"><span class="stat-label">Paid time</span><span class="stat-value">{{ billable | hm }}<small> h</small></span>
+    <span class="stat-sub">≈ {{ billable_gross | money }} gross</span></div>
+  <div class="stat"><span class="stat-label">By activity</span>
+    <ul class="mini-list">
+      {% for a, h in by_activity %}<li><span>{{ a }}</span><span>{{ h | hm }}</span></li>{% else %}<li class="muted">No time yet</li>{% endfor %}
+    </ul></div>
+</section>
+
+<section class="callout {% if submission %}callout-done{% endif %}">
+  <div>
+    {% if submission %}
+    <strong>Timesheet submitted</strong>
+    <p class="muted">Marked on {{ submission.submitted_at[:10] | au_date }} with {{ submission.hours | hm }} h{% if submission.hours | round(2) != billable | round(2) %}. Hours have changed since, so check the portal matches.{% endif %}</p>
+    {% else %}
+    <strong>Timesheet not submitted yet</strong>
+    <p class="muted">{{ billable | hm }} h of paid time this week{% if s.timesheet_due %} · Due {{ s.timesheet_due }}{% endif %}</p>
+    {% endif %}
+  </div>
+  <form method="post" action="{{ url_for('pay_submit') }}" class="callout-actions">
+    <input type="hidden" name="from" value="{{ ws.isoformat() }}">
+    <input type="hidden" name="to" value="{{ we.isoformat() }}">
+    <input type="hidden" name="next" value="{{ url_for('timesheet', week=ws.isoformat()) }}">
+    <a class="btn" href="{{ url_for('time_report', **{'from': ws.isoformat(), 'to': we.isoformat()}) }}">Print</a>
+    {% if submission %}<button class="btn" name="undo" value="1">Undo</button>
+    {% else %}<button class="btn btn-primary" {% if not billable %}disabled{% endif %}>Mark submitted</button>{% endif %}
+  </form>
+</section>
+
+<section class="card" id="add">
+  <div class="card-head"><h2>Add time</h2><span class="muted small">Enter start and end, or just hours</span></div>
+  <form method="post" action="{{ url_for('time_new') }}" class="form-grid time-form">
+    <div class="field"><label for="entry_date">Date</label><input id="entry_date" type="date" name="entry_date" value="{{ today_iso if ws.isoformat() <= today_iso <= we.isoformat() else ws.isoformat() }}" required></div>
+    <div class="field"><label for="start_time">Start</label><input id="start_time" type="time" name="start_time" step="300"></div>
+    <div class="field"><label for="end_time">End</label><input id="end_time" type="time" name="end_time" step="300"></div>
+    <div class="field"><label for="break_minutes">Break (min)</label><input id="break_minutes" type="number" name="break_minutes" min="0" step="5" placeholder="0"></div>
+    <div class="field"><label for="hours">Hours</label><input id="hours" type="number" name="hours" min="0" step="0.25" placeholder="e.g. 7.5"></div>
+    <div class="field field-activity"><label for="activity">Activity</label>
+      <select id="activity" name="activity">{% for a in activity_list %}<option>{{ a }}</option>{% endfor %}</select></div>
+    <div class="field span-2"><label for="description">Description</label><input id="description" name="description" placeholder="What did you work on?"></div>
+    <div class="field field-check"><label><input type="checkbox" name="billable" checked> Paid time</label></div>
+    <div class="field field-submit"><button class="btn btn-primary">Add entry</button></div>
+  </form>
+</section>
+
+<section class="card flush">
+  <table class="table table-stack timesheet-table">
+    <thead><tr><th scope="col">Time</th><th scope="col">Activity</th><th scope="col">Description</th><th scope="col" class="num">Hours</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+    {% for d in days %}
+    <tbody id="day-{{ d.date.isoformat() }}" class="{% if d.date.isoformat() == today_iso %}is-today{% endif %}">
+      <tr class="day-row"><th colspan="3" scope="rowgroup">{{ d.date | au_date(true) }}</th><th class="num">{{ d.total | hm if d.total else '' }}</th><th class="hide-sm"></th></tr>
+      {% for e in d.entries %}
+      <tr>
+        <td class="nowrap cell-time {% if not e.start_time %}is-empty{% endif %}" data-label="Time">{% if e.start_time %}{{ e.start_time }} to {{ e.end_time }}{% else %}<span class="muted">-</span>{% endif %}</td>
+        <td data-label="Activity" class="cell-activity">{{ e.activity }}</td>
+        <td data-label="Description" class="desc">{{ e.description }}
+          {% if not e.billable %}<span class="pill">Unpaid</span>{% endif %}</td>
+        <td class="num cell-hours" data-label="Hours">{{ e.hours | hm }}</td>
+        <td class="actions" data-label=""><a href="{{ url_for('time_edit', eid=e.id) }}">Edit</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    {% endfor %}
+    <tfoot><tr class="day-row"><th colspan="3">Week total</th><th class="num">{{ total | hm }}</th><th class="hide-sm"></th></tr></tfoot>
+  </table>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Export</h2></div>
+  <form class="form-inline" method="get">
+    <div class="field"><label for="ex-from">From</label><input id="ex-from" type="date" name="from" value="{{ ws.isoformat() }}"></div>
+    <div class="field"><label for="ex-to">To</label><input id="ex-to" type="date" name="to" value="{{ we.isoformat() }}"></div>
+    <button class="btn" formaction="{{ url_for('time_export') }}">Download CSV</button>
+    <button class="btn" formaction="{{ url_for('time_report') }}">Printable timesheet</button>
+  </form>
+</section>
+{% endblock %}

@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% block title %}Overview{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <p class="eyebrow">{{ today_iso | au_date(true) }}</p>
+    <h1>{{ s.project_name }}</h1>
+    <p class="muted">{{ s.client_name }} via {{ s.agency_name }}{% if s.contract_start %} · {{ s.contract_start | au_date }}{% if s.contract_end %} to {{ s.contract_end | au_date }}{% endif %}{% endif %}{% if days_left is not none %} · <strong>{{ days_left }} working day{{ '' if days_left == 1 else 's' }} left</strong>{% endif %}</p>
+  </div>
+  <div class="head-actions">
+    <a class="btn" href="{{ url_for('note_edit', kind='meeting') }}">New meeting note</a>
+    <a class="btn btn-primary" href="{{ url_for('timesheet') }}#add">Log time</a>
+  </div>
+</header>
+
+{% if reminder %}
+<section class="callout {% if reminder.overdue %}callout-overdue{% endif %}" role="status">
+  <div>
+    <strong>{% if reminder.overdue %}Overdue: timesheet{% else %}Timesheet{% endif %} for {{ reminder.ws | au_date }} to {{ reminder.we | au_date }} {% if reminder.overdue %}isn't marked submitted{% else %}is due {{ 'today' if reminder.due.isoformat() == today_iso else reminder.due.strftime('%A') }}{% endif %}</strong>
+    <p class="muted">{{ reminder.hours | hm }} h logged so far · Due {{ reminder.due | au_date(true) }}{% if s.timesheet_due %}, {{ s.timesheet_due }}{% endif %}</p>
+  </div>
+  <a class="btn btn-primary" href="{{ url_for('timesheet', week=reminder.ws.isoformat()) }}">Review and submit</a>
+</section>
+{% endif %}
+
+<section class="stats" aria-label="Summary">
+  <div class="stat">
+    <span class="stat-label">This week</span>
+    <span class="stat-value">{{ week_hours | hm }}<small> h</small></span>
+    <div class="meter" role="img" aria-label="{{ week_hours | hrs }} of {{ target | hrs }} hours">
+      <span style="width: {{ [100, (week_hours / target * 100) if target else 0] | min }}%"></span>
+    </div>
+    <span class="stat-sub">of {{ target | hrs }} h target</span>
+  </div>
+  <div class="stat">
+    <span class="stat-label">This month</span>
+    <span class="stat-value">{{ month_hours | hm }}<small> h</small></span>
+    <span class="stat-sub">≈ {{ month_gross | money }} gross</span>
+  </div>
+  <div class="stat">
+    <span class="stat-label">This pay period</span>
+    <span class="stat-value">{{ period_hours | hm }}<small> h</small></span>
+    <span class="stat-sub">{{ ps | au_date }} to {{ pe | au_date }} · ≈ {{ period_gross | money }}</span>
+  </div>
+  <div class="stat">
+    <span class="stat-label">Last pay</span>
+    {% if last_slip %}
+    <span class="stat-value">{{ last_slip.net | money }}</span>
+    <span class="stat-sub">Net on {{ last_slip.pay_date | au_date }} · <a href="{{ url_for('pay') }}">Pay</a></span>
+    {% else %}
+    <span class="stat-value stat-value-muted">-</span>
+    <span class="stat-sub"><a href="{{ url_for('pay') }}">Add your first payslip</a></span>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Week at a glance</h2><a href="{{ url_for('timesheet') }}">Open timesheet</a></div>
+  <ol class="week-strip">
+    {% for d in days %}
+    <li class="{% if d.is_today %}is-today{% endif %}">
+      <a href="{{ url_for('timesheet', week=d.date.isoformat()) }}#day-{{ d.date.isoformat() }}">
+        <span class="ws-day">{{ d.date.strftime('%a') }}</span>
+        <span class="ws-date">{{ d.date.strftime('%-d %b') }}</span>
+        <span class="ws-bar"><span style="height: {{ [100, d.hours / 8 * 100] | min }}%"></span></span>
+        <span class="ws-hours">{{ d.hours | hm if d.hours else '–' }}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+
+<div class="grid-2">
+  <section class="card">
+    <div class="card-head"><h2>Open tasks</h2><a href="{{ url_for('tasks') }}">All tasks</a></div>
+    {% if tasks %}
+    <ul class="list">
+      {% for t in tasks %}
+      <li class="list-row">
+        <form method="post" action="{{ url_for('task_status', tid=t.id) }}">
+          <input type="hidden" name="status" value="done">
+          <button class="check-btn" aria-label="Mark {{ t.title }} done"></button>
+        </form>
+        <div class="grow">
+          <span>{{ t.title }}</span>
+          <span class="row-meta">
+            {% if t.status == 'doing' %}<span class="pill pill-blue">In progress</span>{% endif %}
+            {% if t.priority == 'high' %}<span class="pill pill-red">High</span>{% endif %}
+            {% if t.due_date %}<span class="{% if t.due_date < today_iso %}overdue{% endif %}">Due {{ t.due_date | au_date }}</span>{% endif %}
+          </span>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty">Nothing open. <a href="{{ url_for('tasks') }}">Add a task</a></p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Recent notes</h2><a href="{{ url_for('notes') }}">All notes</a></div>
+    {% if notes %}
+    <ul class="list">
+      {% for n in notes %}
+      <li class="list-row">
+        <div class="grow">
+          <a href="{{ url_for('note_view', nid=n.id) }}">{% if n.pinned %}<span class="pin" aria-label="Pinned">Pinned</span> {% endif %}{{ n.title }}</a>
+          <span class="row-meta">{{ {'note': 'Note', 'meeting': 'Meeting', 'doc': 'Doc'}[n.kind] }} · {{ n.note_date | au_date }}</span>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty">No notes yet. Start with a <a href="{{ url_for('note_edit', kind='doc') }}">project overview doc</a>.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

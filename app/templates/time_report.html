@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <title>Timesheet {{ start | au_date }} to {{ end | au_date }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="print-body">
+  <div class="print-actions no-print">
+    <a class="btn" href="{{ request.referrer or url_for('timesheet', week=start.isoformat()) }}">Back</a>
+    <button class="btn btn-primary" onclick="window.print()">Print or save as PDF</button>
+  </div>
+  <article class="paper">
+    <header class="paper-head">
+      <div>
+        <h1>Timesheet</h1>
+        <p>{{ s.your_name }}{% if s.employee_id %} · ID {{ s.employee_id }}{% endif %}</p>
+      </div>
+      <dl class="paper-meta">
+        <dt>Period</dt><dd>{{ start | au_date }} to {{ end | au_date }}</dd>
+        <dt>Agency</dt><dd>{{ s.agency_name }}</dd>
+        <dt>Client</dt><dd>{{ s.client_name }}</dd>
+        <dt>Project</dt><dd>{{ s.project_name }}</dd>
+      </dl>
+    </header>
+    <table class="table paper-table">
+      <thead><tr><th>Date</th><th>Time</th><th>Activity</th><th>Description</th><th class="num">Hours</th></tr></thead>
+      <tbody>
+      {% for r in rows %}
+        <tr><td class="nowrap">{{ r.entry_date | au_date }}</td>
+          <td class="nowrap">{% if r.start_time %}{{ r.start_time }} to {{ r.end_time }}{% endif %}</td>
+          <td>{{ r.activity }}</td><td>{{ r.description }}{% if not r.billable %} (unpaid){% endif %}</td>
+          <td class="num">{{ '%.2f' % r.hours }}</td></tr>
+      {% else %}
+        <tr><td colspan="5" class="muted">No entries in this period.</td></tr>
+      {% endfor %}
+      </tbody>
+      <tfoot>
+        {% if paid != total %}<tr><th colspan="4">Total hours</th><th class="num">{{ '%.2f' % total }}</th></tr>{% endif %}
+        <tr><th colspan="4">Paid hours</th><th class="num">{{ '%.2f' % paid }}</th></tr>
+      </tfoot>
+    </table>
+    <div class="signoff">
+      <div><span>Contractor signature</span></div>
+      <div><span>Approved by{% if s.approver_name %}: {{ s.approver_name }}{% endif %}</span></div>
+      <div><span>Date</span></div>
+    </div>
+  </article>
+</body>
+</html>

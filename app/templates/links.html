@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Links{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><h1>Links</h1><p class="muted">Figma files, boards, docs, tools</p></div>
+</header>
+<div class="split">
+  <div>
+    <form class="toolbar-search wide"><label class="sr-only" for="lq">Search links</label>
+      <input id="lq" type="search" name="q" value="{{ q }}" placeholder="Search links"></form>
+    {% if rows %}
+      {% for group in rows | groupby('category') %}
+      <section class="card flush link-group">
+        <h2 class="group-title">{{ group.grouper or 'General' }}</h2>
+        <ul class="list">
+          {% for l in group.list %}
+          <li class="list-row {% if edit and edit.id == l.id %}is-editing{% endif %}">
+            <div class="grow">
+              <a class="row-title" href="{{ l.url }}" target="_blank" rel="noopener noreferrer">{{ l.title }}</a>
+              <span class="row-meta url">{{ l.url | replace('https://', '') | replace('http://', '') | truncate(70) }}</span>
+              {% if l.notes %}<span class="row-meta">{{ l.notes }}</span>{% endif %}
+            </div>
+            <a class="small" href="{{ url_for('simple_list', kind='links', edit=l.id) }}#form">Edit</a>
+          </li>
+          {% endfor %}
+        </ul>
+      </section>
+      {% endfor %}
+    {% else %}
+    <p class="card empty">{% if q %}Nothing matches “{{ q }}”.{% else %}Save the links you keep hunting for: Figma, Jira, Confluence, Slack channels, staging sites.{% endif %}</p>
+    {% endif %}
+  </div>
+  {% include "_simple_form.html" %}
+</div>
+{% endblock %}

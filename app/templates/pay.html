@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% block title %}Pay{% endblock %}
+{% block content %}
+{% set freq = {'weekly': 'Weekly', 'fortnightly': 'Fortnightly', 'monthly': 'Monthly'}[s.pay_frequency] if s.pay_frequency in ('weekly', 'fortnightly', 'monthly') else 'Fortnightly' %}
+{% set cur = periods[0] if periods else none %}
+<header class="page-head">
+  <div>
+    <h1>Pay</h1>
+    <p class="muted">PAYG through {{ s.agency_name }} · Paid {{ freq | lower }} · {{ rate | money }}/h {% if inclusive %}including {{ s.super_rate or 12 }}% super{% else %}+ {{ s.super_rate or 12 }}% super{% endif %}</p>
+  </div>
+  <div class="head-actions">
+    {% if slips %}<a class="btn" href="{{ url_for('payslips_csv') }}">Export payslips</a>{% endif %}
+  </div>
+</header>
+
+{% if not rate %}
+<p class="toast toast-info">Add your hourly rate and pay frequency in <a href="{{ url_for('settings_page') }}">Settings</a> so expected pay can be worked out.</p>
+{% endif %}
+
+<section class="stats" aria-label="Pay summary">
+  {% if cur %}
+  <div class="stat">
+    <span class="stat-label">This pay period</span>
+    <span class="stat-value">{{ cur.hours | hm }}<small> h</small></span>
+    <span class="stat-sub">{{ cur.start | au_date }} to {{ cur.end | au_date }}</span>
+  </div>
+  <div class="stat">
+    <span class="stat-label">Expected gross</span>
+    <span class="stat-value">{{ cur.expected | money }}</span>
+    <span class="stat-sub">+ {{ cur.exp_super | money }} super{% if inclusive %} (from the rate){% endif %}</span>
+  </div>
+  {% endif %}
+  <div class="stat">
+    <span class="stat-label">Gross this financial year</span>
+    <span class="stat-value">{{ ytd.g | money }}</span>
+    <span class="stat-sub">Since {{ fys | au_date }}</span>
+  </div>
+  <div class="stat">
+    <span class="stat-label">Tax withheld / super</span>
+    <span class="stat-value stat-value-sm">{{ ytd.t | money }}</span>
+    <span class="stat-sub">{{ ytd.s | money }} super this financial year</span>
+  </div>
+</section>
+
+<section class="card flush">
+  <div class="card-head padded"><h2>Pay periods</h2><span class="muted small">Hours logged vs what your payslip says</span></div>
+  <table class="table table-stack">
+    <thead><tr>
+      <th scope="col">Period</th><th scope="col" class="num">Hours</th><th scope="col" class="num">Expected</th>
+      <th scope="col" class="num">Payslip</th><th scope="col" class="num">Difference</th>
+      <th scope="col">Timesheets</th><th scope="col"><span class="sr-only">Actions</span></th>
+    </tr></thead>
+    <tbody>
+    {% for p in periods %}
+    <tr class="{% if p.current %}is-current{% endif %}">
+      <th scope="row" data-label="Period" class="nowrap">
+        {{ p.start | au_date }} to {{ p.end | au_date }}
+        {% if p.current %}<span class="pill pill-blue">Current</span>{% endif %}
+      </th>
+      <td class="num" data-label="Hours">{{ p.hours | hm }}</td>
+      <td class="num" data-label="Expected">{{ p.expected | money }}</td>
+      <td class="num" data-label="Payslip">{{ p.actual | money if p.actual is not none else '' }}{% if p.actual is none %}<span class="muted">-</span>{% endif %}</td>
+      <td class="num" data-label="Difference">
+        {% if p.diff is none %}<span class="muted">-</span>
+        {% elif p.diff | abs < 0.5 %}<span class="pill pill-green">Matches</span>
+        {% else %}<span class="pill {% if p.diff < 0 %}pill-red{% else %}pill-amber{% endif %}">{{ '+' if p.diff > 0 else '-' }}{{ (p.diff | abs) | money }}</span>{% endif %}
+      </td>
+      <td data-label="Timesheets">
+        <span class="week-dots">
+        {% for w in p.weeks %}
+          {% set done = w.isoformat() in submitted_keys %}
+          <a class="pill {{ 'pill-green' if done else ('pill-amber' if w <= today_date else '') }}" href="{{ url_for('timesheet', week=w.isoformat()) }}"
+             title="Week of {{ w | au_date }}: {{ 'submitted' if done else 'not submitted' }}">{{ w.strftime('%-d %b') }}{% if done %} ✓{% endif %}</a>
+        {% endfor %}
+        </span>
+      </td>
+      <td class="actions" data-label="">
+        <a href="{{ url_for('time_report', **{'from': p.start.isoformat(), 'to': p.end.isoformat()}) }}">Print</a>
+        <a href="{{ url_for('time_export', **{'from': p.start.isoformat(), 'to': p.end.isoformat()}) }}">CSV</a>
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<div class="split">
+  <section class="card flush">
+    <div class="card-head padded"><h2>Payslips</h2><span class="muted small">Tip: upload the PDFs to Files in a "Payslips" folder</span></div>
+    {% if slips %}
+    <table class="table table-stack">
+      <thead><tr><th scope="col">Paid</th><th scope="col" class="num">Hours</th><th scope="col" class="num">Gross</th>
+        <th scope="col" class="num">Tax</th><th scope="col" class="num">Net</th><th scope="col" class="num">Super</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>
+      {% for r in slips %}
+      <tr class="{% if edit and edit.id == r.id %}is-editing{% endif %}">
+        <th scope="row" data-label="Paid" class="nowrap">
+          <span class="cell-stack">{{ r.pay_date | au_date }}<span class="row-meta">{{ r.period_from | au_date }} to {{ r.period_to | au_date }}</span></span></th>
+        <td class="num" data-label="Hours">{{ r.hours_paid | hrs if r.hours_paid is not none else '' }}</td>
+        <td class="num" data-label="Gross">{{ r.gross | money }}</td>
+        <td class="num" data-label="Tax">{{ r.tax | money }}</td>
+        <td class="num" data-label="Net"><strong>{{ r.net | money }}</strong></td>
+        <td class="num" data-label="Super">{{ r.super | money }}</td>
+        <td class="actions" data-label=""><a href="{{ url_for('pay', edit=r.id) }}#form">Edit</a></td>
+      </tr>
+      {% endfor %}
+      </tbody>
+      <tfoot class="hide-sm"><tr><th colspan="2">This financial year</th><td class="num">{{ ytd.g | money }}</td><td class="num">{{ ytd.t | money }}</td><td class="num">{{ ytd.n | money }}</td><td class="num">{{ ytd.s | money }}</td><td></td></tr></tfoot>
+    </table>
+    {% else %}
+    <p class="empty">No payslips yet. When your first one arrives, add the totals here to check them against your hours.</p>
+    {% endif %}
+  </section>
+
+  <section class="card side-form" id="form">
+    <div class="card-head"><h2>{{ 'Edit payslip' if edit else 'Add payslip' }}</h2>{% if edit %}<a href="{{ url_for('pay') }}">Cancel</a>{% endif %}</div>
+    <form method="post" action="{{ url_for('payslip_save') }}" class="stack payslip-form" data-super-rate="{{ super_rate }}">
+      {% if edit %}<input type="hidden" name="id" value="{{ edit.id }}">{% endif %}
+      <div class="field"><label for="p-date">Pay date</label><input id="p-date" type="date" name="pay_date" value="{{ edit.pay_date if edit else today_iso }}" required></div>
+      <div class="form-grid two">
+        <div class="field"><label for="p-from">Period from</label><input id="p-from" type="date" name="period_from" value="{{ edit.period_from if edit else (default_period.start.isoformat() if default_period else '') }}"></div>
+        <div class="field"><label for="p-to">Period to</label><input id="p-to" type="date" name="period_to" value="{{ edit.period_to if edit else (default_period.end.isoformat() if default_period else '') }}"></div>
+      </div>
+      <div class="form-grid two">
+        <div class="field"><label for="p-hours">Hours paid</label><input id="p-hours" type="number" step="0.01" min="0" name="hours_paid" inputmode="decimal" value="{{ edit.hours_paid if edit and edit.hours_paid is not none else '' }}"></div>
+        <div class="field"><label for="p-gross">Gross</label><input id="p-gross" type="number" step="0.01" min="0" name="gross" inputmode="decimal" value="{{ edit.gross if edit else '' }}" required></div>
+        <div class="field"><label for="p-tax">Tax withheld</label><input id="p-tax" type="number" step="0.01" min="0" name="tax" inputmode="decimal" value="{{ edit.tax if edit else '' }}"></div>
+        <div class="field"><label for="p-net">Net (take home)</label><input id="p-net" type="number" step="0.01" min="0" name="net" inputmode="decimal" value="{{ edit.net if edit else '' }}"></div>
+      </div>
+      <div class="field"><label for="p-super">Super</label><input id="p-super" type="number" step="0.01" min="0" name="super" inputmode="decimal" value="{{ edit.super if edit else '' }}">
+        <span class="hint" data-super-hint></span></div>
+      <div class="field"><label for="p-notes">Notes <span class="muted">(optional)</span></label><input id="p-notes" name="notes" value="{{ edit.notes if edit and edit.notes else '' }}"></div>
+      <button class="btn btn-primary btn-block">Save payslip</button>
+    </form>
+    {% if edit %}
+    <form method="post" action="{{ url_for('payslip_delete', pid=edit.id) }}" data-confirm="Delete this payslip?"><button class="btn-link danger">Delete payslip</button></form>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

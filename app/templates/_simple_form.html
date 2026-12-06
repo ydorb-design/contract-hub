@@ -1,0 +1,27 @@
+{# Shared add/edit form for contacts and links #}
+<section class="card side-form" id="form">
+  <div class="card-head"><h2>{{ 'Edit ' ~ cfg.single if edit else 'Add ' ~ cfg.single }}</h2>
+    {% if edit %}<a href="{{ url_for('simple_list', kind=kind) }}">Cancel</a>{% endif %}</div>
+  <form method="post" action="{{ url_for('simple_save', kind=kind) }}" class="stack">
+    {% if edit %}<input type="hidden" name="id" value="{{ edit.id }}">{% endif %}
+    {% for name, label, type, required in cfg.fields %}
+    <div class="field">
+      <label for="f-{{ name }}">{{ label }}{% if not required %} <span class="muted">(optional)</span>{% endif %}</label>
+      {% if type == 'textarea' %}
+      <textarea id="f-{{ name }}" name="{{ name }}" rows="3">{{ edit[name] if edit else '' }}</textarea>
+      {% else %}
+      <input id="f-{{ name }}" name="{{ name }}" type="{{ 'text' if type == 'url' else type }}" {% if type == 'url' %}inputmode="url"{% endif %}
+        value="{{ edit[name] if edit and edit[name] else '' }}" {% if required %}required{% endif %}
+        {% if name == 'category' %}list="cat-list"{% endif %}>
+      {% endif %}
+    </div>
+    {% endfor %}
+    {% if cats %}<datalist id="cat-list">{% for c in cats %}<option value="{{ c }}">{% endfor %}</datalist>{% endif %}
+    <button class="btn btn-primary btn-block">Save</button>
+  </form>
+  {% if edit %}
+  <form method="post" action="{{ url_for('simple_delete', kind=kind, rid=edit.id) }}" data-confirm="Delete this {{ cfg.single }}?">
+    <button class="btn-link danger">Delete {{ cfg.single }}</button>
+  </form>
+  {% endif %}
+</section>

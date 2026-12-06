@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}{{ n.title }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <p class="eyebrow"><a href="{{ url_for('notes', kind=n.kind) }}">{{ kinds[n.kind] }}</a></p>
+    <h1>{{ n.title }}</h1>
+    <p class="muted">{{ n.note_date | au_date(true) }}{% if n.attendees %} · {{ n.attendees }}{% endif %}
+      {% for t in (n.tags or '').split(',') if t.strip() %}<span class="pill">{{ t.strip() }}</span>{% endfor %}</p>
+  </div>
+  <div class="head-actions">
+    {% if '- [ ] ' in (n.body or '') %}
+    <form method="post" action="{{ url_for('note_actions', nid=n.id) }}"><button class="btn">Send actions to tasks</button></form>
+    {% endif %}
+    <a class="btn btn-primary" href="{{ url_for('note_edit', nid=n.id) }}">Edit</a>
+  </div>
+</header>
+<article class="card prose">
+  {{ n.body | markdown if n.body else '' }}
+  {% if not n.body %}<p class="empty">Empty. <a href="{{ url_for('note_edit', nid=n.id) }}">Add content</a></p>{% endif %}
+</article>
+<form method="post" action="{{ url_for('note_delete', nid=n.id) }}" data-confirm="Delete “{{ n.title }}”?">
+  <button class="btn btn-danger">Delete</button>
+</form>
+{% endblock %}

@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Edit time{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><p class="eyebrow"><a href="{{ url_for('timesheet', week=e.entry_date) }}">Timesheet</a></p><h1>Edit entry</h1></div>
+</header>
+<section class="card">
+  <form method="post" class="form-grid time-form">
+    <div class="field"><label for="entry_date">Date</label><input id="entry_date" type="date" name="entry_date" value="{{ e.entry_date }}" required></div>
+    <div class="field"><label for="start_time">Start</label><input id="start_time" type="time" name="start_time" value="{{ e.start_time or '' }}" step="300"></div>
+    <div class="field"><label for="end_time">End</label><input id="end_time" type="time" name="end_time" value="{{ e.end_time or '' }}" step="300"></div>
+    <div class="field"><label for="break_minutes">Break (min)</label><input id="break_minutes" type="number" name="break_minutes" min="0" step="5" placeholder="0"></div>
+    <div class="field"><label for="hours">Hours</label><input id="hours" type="number" name="hours" min="0" step="0.01" value="{{ e.hours }}"></div>
+    <div class="field"><label for="activity">Activity</label>
+      <select id="activity" name="activity">
+        {% for a in activity_list %}<option {% if a == e.activity %}selected{% endif %}>{{ a }}</option>{% endfor %}
+        {% if e.activity and e.activity not in activity_list %}<option selected>{{ e.activity }}</option>{% endif %}
+      </select></div>
+    <div class="field span-2"><label for="description">Description</label><input id="description" name="description" value="{{ e.description or '' }}"></div>
+    <div class="field field-check"><label><input type="checkbox" name="billable" {% if e.billable %}checked{% endif %}> Paid time</label></div>
+    <div class="field field-submit"><button class="btn btn-primary">Save</button></div>
+  </form>
+  <p class="muted small">If start and end are both set, hours are recalculated from them (minus any break).</p>
+</section>
+<form method="post" action="{{ url_for('time_delete', eid=e.id) }}" data-confirm="Delete this time entry?">
+  <button class="btn btn-danger">Delete entry</button>
+</form>
+{% endblock %}

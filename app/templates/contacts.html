@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Contacts{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><h1>Contacts</h1><p class="muted">{{ rows | length }} people</p></div>
+  <div class="head-actions">{% if rows %}<a class="btn" href="{{ url_for('contacts_vcf') }}">Export vCard</a>{% endif %}</div>
+</header>
+<div class="split">
+  <div>
+    <form class="toolbar-search wide"><label class="sr-only" for="cq">Search contacts</label>
+      <input id="cq" type="search" name="q" value="{{ q }}" placeholder="Search contacts"></form>
+    {% if rows %}
+    <ul class="cards">
+      {% for c in rows %}
+      <li class="card contact {% if edit and edit.id == c.id %}is-editing{% endif %}">
+        <div class="avatar" aria-hidden="true">{{ c.name[:1] | upper }}</div>
+        <div class="grow">
+          <h3>{{ c.name }}</h3>
+          <p class="muted">{{ [c.role, c.company] | select | join(' · ') }}</p>
+          <p class="contact-lines">
+            {% if c.email %}<a href="mailto:{{ c.email }}">{{ c.email }}</a>{% endif %}
+            {% if c.phone %}<a href="tel:{{ c.phone | replace(' ', '') }}">{{ c.phone }}</a>{% endif %}
+          </p>
+          {% if c.notes %}<p class="small">{{ c.notes }}</p>{% endif %}
+        </div>
+        <a class="small" href="{{ url_for('simple_list', kind='contacts', edit=c.id) }}#form">Edit</a>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="card empty">{% if q %}Nothing matches “{{ q }}”.{% else %}Add the people you work with: your agency contact, PM, design lead, devs.{% endif %}</p>
+    {% endif %}
+  </div>
+  {% include "_simple_form.html" %}
+</div>
+{% endblock %}

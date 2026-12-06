@@ -1,0 +1,1127 @@
+"""Contract Hub: a small self-hosted hub for one contract.
+
+Notes, meeting notes, contacts, links, files, tasks, timesheet and pay (PAYG).
+Single user, SQLite, no build step.
+"""
+import csv
+import io
+import json
+import os
+import re
+import sqlite3
+import uuid
+import zipfile
+from datetime import date, datetime, timedelta
+from functools import wraps
+from zoneinfo import ZoneInfo
+
+import markdown as md
+from flask import (Flask, Response, abort, flash, g, redirect, render_template,
+                   request, send_file, send_from_directory, session, url_for)
+from markupsafe import Markup
+from werkzeug.utils import secure_filename
+
+DATA_DIR = os.environ.get("DATA_DIR", "/data")
+UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
+DB_PATH = os.path.join(DATA_DIR, "hub.db")
+TZ = ZoneInfo(os.environ.get("TZ", "Australia/Sydney"))
+APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
+
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+app = Flask(__name__)
+app.config.update(
+    SECRET_KEY=os.environ.get("SECRET_KEY") or "dev-only-change-me",
+    MAX_CONTENT_LENGTH=int(os.environ.get("MAX_UPLOAD_MB", "200")) * 1024 * 1024,
+    SESSION_COOKIE_SAMESITE="Lax",
+    PERMANENT_SESSION_LIFETIME=timedelta(days=30),
+)
+
+DEFAULT_SETTINGS = {
+    "agency_name": os.environ.get("AGENCY_NAME", "NRI/Pragma"),
+    "client_name": os.environ.get("CLIENT_NAME", "Client TBC"),
+    "project_name": "UX/UI design contract",
+    "contract_start": "",
+    "contract_end": "",
+    "hourly_rate": "0",
+    "rounding_minutes": "15",
+    "week_target_hours": "38",
+    "activities": "Design\nResearch\nWorkshops\nMeetings\nDesign system\nAdmin",
+    "your_name": "",
+    "employee_id": "",
+    "approver_name": "",
+    "pay_frequency": "fortnightly",
+    "pay_period_start": "",
+    "super_rate": "12",
+    "rate_includes_super": "0",
+    "timesheet_due": "",
+    "timesheet_due_day": "mon",
+    "starter_imported": "",
+    "timer_start": "",
+    "timer_activity": "",
+    "timer_description": "",
+}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS notes (
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL DEFAULT 'note', title TEXT NOT NULL,
+  note_date TEXT, attendees TEXT, tags TEXT, body TEXT, pinned INTEGER DEFAULT 0,
+  created_at TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS contacts (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, role TEXT, company TEXT,
+  email TEXT, phone TEXT, notes TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS links (
+  id INTEGER PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL,
+  category TEXT, notes TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS files (
+  id INTEGER PRIMARY KEY, stored_name TEXT NOT NULL, original_name TEXT NOT NULL,
+  size INTEGER, category TEXT, notes TEXT, uploaded_at TEXT);
+CREATE TABLE IF NOT EXISTS tasks (
+  id INTEGER PRIMARY KEY, title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'todo',
+  priority TEXT DEFAULT 'normal', due_date TEXT, notes TEXT,
+  created_at TEXT, completed_at TEXT);
+CREATE TABLE IF NOT EXISTS invoices (
+  id INTEGER PRIMARY KEY, number TEXT NOT NULL, issue_date TEXT, due_date TEXT,
+  period_from TEXT, period_to TEXT, hours REAL, rate REAL, subtotal REAL,
+  gst REAL, total REAL, status TEXT DEFAULT 'draft', detail TEXT DEFAULT 'entries',
+  snapshot TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS payslips (
+  id INTEGER PRIMARY KEY, pay_date TEXT, period_from TEXT, period_to TEXT,
+  hours_paid REAL, gross REAL, tax REAL, net REAL, super REAL, notes TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS submissions (
+  id INTEGER PRIMARY KEY, period_from TEXT NOT NULL UNIQUE, period_to TEXT, hours REAL,
+  submitted_at TEXT);
+CREATE TABLE IF NOT EXISTS time_entries (
+  id INTEGER PRIMARY KEY, entry_date TEXT NOT NULL, start_time TEXT, end_time TEXT,
+  hours REAL NOT NULL, activity TEXT, description TEXT, billable INTEGER DEFAULT 1,
+  invoice_id INTEGER REFERENCES invoices(id) ON DELETE SET NULL, created_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_time_date ON time_entries(entry_date);
+"""
+
+
+# ---------------------------------------------------------------- helpers
+
+def db():
+    if "db" not in g:
+        g.db = sqlite3.connect(DB_PATH)
+        g.db.row_factory = sqlite3.Row
+        g.db.execute("PRAGMA foreign_keys = ON")
+    return g.db
+
+
+@app.teardown_appcontext
+def close_db(_exc):
+    conn = g.pop("db", None)
+    if conn is not None:
+        conn.close()
+
+
+def init_db():
+    conn = sqlite3.connect(DB_PATH)
+    conn.executescript(SCHEMA)
+    for k, v in DEFAULT_SETTINGS.items():
+        conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (k, v))
+    conn.commit()
+    conn.close()
+
+
+def now():
+    return datetime.now(TZ)
+
+
+def today():
+    return now().date()
+
+
+def settings():
+    if "settings" not in g:
+        g.settings = {r["key"]: r["value"] for r in db().execute("SELECT key, value FROM settings")}
+    return g.settings
+
+
+def set_setting(key, value):
+    db().execute("INSERT INTO settings(key, value) VALUES(?, ?) "
+                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
+    g.pop("settings", None)
+
+
+def fnum(value, default=0.0):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def parse_date(value, default=None):
+    if not value:
+        return default
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y"):
+        try:
+            return datetime.strptime(value, fmt).date()
+        except ValueError:
+            continue
+    return default
+
+
+def week_start(d):
+    return d - timedelta(days=d.weekday())  # Monday
+
+
+def pay_period(d, offset=0):
+    """Return (start, end) of the pay period containing d, shifted by offset periods."""
+    s_ = settings()
+    freq = s_.get("pay_frequency", "fortnightly")
+    if freq == "monthly":
+        start = d.replace(day=1)
+        for _ in range(abs(offset)):
+            start = (start - timedelta(days=1)).replace(day=1) if offset < 0 else (start + timedelta(days=32)).replace(day=1)
+        end = (start + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+        return start, end
+    length = 7 if freq == "weekly" else 14
+    anchor = parse_date(s_.get("pay_period_start")) or parse_date(s_.get("contract_start")) or week_start(d)
+    n = (d - anchor).days // length + offset
+    start = anchor + timedelta(days=n * length)
+    return start, start + timedelta(days=length - 1)
+
+
+def pay_split(hours):
+    """Expected (gross wages, super) for hours, honouring 'rate includes super'."""
+    s_ = settings()
+    total = hours * fnum(s_.get("hourly_rate"))
+    sr = fnum(s_.get("super_rate"), 12) / 100
+    if s_.get("rate_includes_super") == "1":
+        gross = total / (1 + sr)
+        return round(gross, 2), round(total - gross, 2)
+    return round(total, 2), round(total * sr, 2)
+
+
+def submitted_weeks():
+    return {r["period_from"]: r for r in db().execute("SELECT * FROM submissions")}
+
+
+def working_days_left(end):
+    t = today()
+    if not end or end < t:
+        return 0
+    return sum(1 for i in range((end - t).days + 1) if (t + timedelta(days=i)).weekday() < 5)
+
+
+def fy_start(d):
+    """Start of the Australian financial year (1 July) containing d."""
+    return date(d.year if d.month >= 7 else d.year - 1, 7, 1)
+
+
+def hours_between(start, end):
+    return db().execute("SELECT COALESCE(SUM(hours),0) FROM time_entries WHERE billable=1 AND entry_date BETWEEN ? AND ?",
+                        (start.isoformat(), end.isoformat())).fetchone()[0]
+
+
+def activities():
+    return [a.strip() for a in settings().get("activities", "").splitlines() if a.strip()]
+
+
+def login_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if APP_PASSWORD and not session.get("authed"):
+            return redirect(url_for("login", next=request.path))
+        return view(*args, **kwargs)
+    return wrapped
+
+
+# ---------------------------------------------------------------- template filters
+
+@app.template_filter("au_date")
+def au_date(value, long=False):
+    d = parse_date(value) if isinstance(value, str) else value
+    if not d:
+        return ""
+    return d.strftime("%a %-d %b %Y") if long else d.strftime("%d/%m/%Y")
+
+
+@app.template_filter("money")
+def money(value):
+    return "${:,.2f}".format(fnum(value))
+
+
+@app.template_filter("hrs")
+def hrs(value):
+    v = fnum(value)
+    return f"{v:.2f}".rstrip("0").rstrip(".") if v % 1 else f"{int(v)}"
+
+
+@app.template_filter("hm")
+def hm(value):
+    total = round(fnum(value) * 60)
+    return f"{total // 60}:{total % 60:02d}"
+
+
+@app.template_filter("markdown")
+def render_markdown(text):
+    html = md.markdown(text or "", extensions=["extra", "sane_lists", "nl2br"])
+    # Render GitHub-style checkboxes
+    html = html.replace("<li>[ ] ", '<li class="check"><input type="checkbox" disabled> ')
+    html = html.replace("<li>[x] ", '<li class="check"><input type="checkbox" checked disabled> ')
+    return Markup(html)
+
+
+@app.template_filter("filesize")
+def filesize(n):
+    n = fnum(n)
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024:
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} TB"
+
+
+@app.context_processor
+def inject_globals():
+    if request.endpoint in ("login", "static"):
+        return {"auth_enabled": bool(APP_PASSWORD)}
+    s = settings()
+    timer_elapsed = None
+    if s.get("timer_start"):
+        started = datetime.fromisoformat(s["timer_start"])
+        timer_elapsed = int((now() - started).total_seconds())
+    return {"s": s, "timer_elapsed": timer_elapsed, "today_iso": today().isoformat(),
+            "auth_enabled": bool(APP_PASSWORD), "activity_list": activities()}
+
+
+# ---------------------------------------------------------------- auth
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if not APP_PASSWORD:
+        return redirect(url_for("dashboard"))
+    error = None
+    if request.method == "POST":
+        if request.form.get("password") == APP_PASSWORD:
+            session.permanent = True
+            session["authed"] = True
+            nxt = request.args.get("next", "/")
+            return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else "/")
+        error = "That password didn't match."
+    return render_template("login.html", error=error)
+
+
+@app.route("/logout", methods=["POST"])
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+# ---------------------------------------------------------------- dashboard
+
+@app.route("/")
+@login_required
+def dashboard():
+    t = today()
+    ws = week_start(t)
+    ms = t.replace(day=1)
+    q = db().execute
+    week_hours = q("SELECT COALESCE(SUM(hours),0) FROM time_entries WHERE entry_date BETWEEN ? AND ?",
+                   (ws.isoformat(), (ws + timedelta(days=6)).isoformat())).fetchone()[0]
+    me = (ms + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+    month_hours = q("SELECT COALESCE(SUM(hours),0) FROM time_entries WHERE entry_date BETWEEN ? AND ?",
+                    (ms.isoformat(), me.isoformat())).fetchone()[0]
+    ps, pe = pay_period(t)
+    period_hours = hours_between(ps, pe)
+    last_slip = q("SELECT * FROM payslips ORDER BY pay_date DESC, id DESC LIMIT 1").fetchone()
+    tasks = q("SELECT * FROM tasks WHERE status != 'done' ORDER BY "
+              "CASE status WHEN 'doing' THEN 0 ELSE 1 END, "
+              "CASE WHEN due_date IS NULL OR due_date='' THEN 1 ELSE 0 END, due_date, "
+              "CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END LIMIT 8").fetchall()
+    notes = q("SELECT * FROM notes ORDER BY pinned DESC, COALESCE(note_date, created_at) DESC LIMIT 6").fetchall()
+    recent_time = q("SELECT * FROM time_entries ORDER BY entry_date DESC, id DESC LIMIT 5").fetchall()
+    days = []
+    for i in range(7):
+        d = ws + timedelta(days=i)
+        h = q("SELECT COALESCE(SUM(hours),0) FROM time_entries WHERE entry_date=?", (d.isoformat(),)).fetchone()[0]
+        days.append({"date": d, "hours": h, "is_today": d == t})
+    subs = submitted_weeks()
+    same_week = settings().get("timesheet_due_day") == "fri"
+    reminder = None
+    for wk in (ws - timedelta(days=7), ws):
+        due = wk + timedelta(days=4 if same_week else 7)
+        wk_hours = hours_between(wk, wk + timedelta(days=6))
+        if wk_hours and wk.isoformat() not in subs and t >= due - timedelta(days=1):
+            reminder = {"ws": wk, "we": wk + timedelta(days=6), "hours": wk_hours, "due": due,
+                        "overdue": t > due}
+            break
+    end = parse_date(settings().get("contract_end"))
+    return render_template("dashboard.html", week_hours=week_hours, month_hours=month_hours,
+                           ps=ps, pe=pe, period_hours=period_hours, period_gross=pay_split(period_hours)[0],
+                           month_gross=pay_split(month_hours)[0], reminder=reminder,
+                           days_left=working_days_left(end) if end else None,
+                           last_slip=last_slip,
+                           tasks=tasks, notes=notes, recent_time=recent_time, days=days,
+                           target=fnum(settings().get("week_target_hours"), 38))
+
+
+# ---------------------------------------------------------------- timer
+
+@app.route("/timer/start", methods=["POST"])
+@login_required
+def timer_start():
+    if not settings().get("timer_start"):
+        set_setting("timer_start", now().isoformat(timespec="seconds"))
+        set_setting("timer_activity", request.form.get("activity", ""))
+        set_setting("timer_description", request.form.get("description", "").strip())
+        db().commit()
+    return redirect(request.referrer or url_for("dashboard"))
+
+
+@app.route("/timer/stop", methods=["POST"])
+@login_required
+def timer_stop():
+    s = settings()
+    if s.get("timer_start"):
+        started = datetime.fromisoformat(s["timer_start"])
+        ended = now()
+        minutes = (ended - started).total_seconds() / 60
+        step = max(1, int(fnum(s.get("rounding_minutes"), 15)))
+        rounded = max(step, round(minutes / step) * step)
+        desc = request.form.get("description", s.get("timer_description", "")).strip()
+        db().execute(
+            "INSERT INTO time_entries(entry_date, start_time, end_time, hours, activity, description, billable, created_at) "
+            "VALUES (?,?,?,?,?,?,1,?)",
+            (started.date().isoformat(), started.strftime("%H:%M"), ended.strftime("%H:%M"),
+             round(rounded / 60, 2), s.get("timer_activity", ""), desc, now().isoformat()))
+        for k in ("timer_start", "timer_activity", "timer_description"):
+            set_setting(k, "")
+        db().commit()
+        flash(f"Logged {hm(rounded / 60)} (rounded to {step} min).")
+    return redirect(request.referrer or url_for("timesheet"))
+
+
+@app.route("/timer/discard", methods=["POST"])
+@login_required
+def timer_discard():
+    for k in ("timer_start", "timer_activity", "timer_description"):
+        set_setting(k, "")
+    db().commit()
+    flash("Timer discarded.")
+    return redirect(request.referrer or url_for("dashboard"))
+
+
+# ---------------------------------------------------------------- timesheet
+
+def entry_from_form(form):
+    d = parse_date(form.get("entry_date"), today())
+    start, end = form.get("start_time", "").strip(), form.get("end_time", "").strip()
+    hours = fnum(form.get("hours"), 0)
+    if start and end:
+        try:
+            st = datetime.strptime(start, "%H:%M")
+            et = datetime.strptime(end, "%H:%M")
+            diff = (et - st).total_seconds() / 3600
+            if diff < 0:
+                diff += 24
+            brk = fnum(form.get("break_minutes"), 0) / 60
+            hours = round(max(diff - brk, 0), 2)
+        except ValueError:
+            pass
+    return {"entry_date": d.isoformat(), "start_time": start, "end_time": end, "hours": hours,
+            "activity": form.get("activity", ""), "description": form.get("description", "").strip(),
+            "billable": 1 if form.get("billable") else 0}
+
+
+@app.route("/time")
+@login_required
+def timesheet():
+    anchor = parse_date(request.args.get("week"), today())
+    ws = week_start(anchor)
+    we = ws + timedelta(days=6)
+    rows = db().execute("SELECT * FROM time_entries "
+                        "WHERE entry_date BETWEEN ? AND ? ORDER BY entry_date, start_time, id",
+                        (ws.isoformat(), we.isoformat())).fetchall()
+    days = []
+    for i in range(7):
+        d = ws + timedelta(days=i)
+        entries = [r for r in rows if r["entry_date"] == d.isoformat()]
+        days.append({"date": d, "entries": entries, "total": sum(r["hours"] for r in entries)})
+    total = sum(r["hours"] for r in rows)
+    billable = sum(r["hours"] for r in rows if r["billable"])
+    by_activity = {}
+    for r in rows:
+        by_activity[r["activity"] or "Unassigned"] = by_activity.get(r["activity"] or "Unassigned", 0) + r["hours"]
+    return render_template("timesheet.html", days=days, ws=ws, we=we, total=total, billable=billable,
+                           by_activity=sorted(by_activity.items(), key=lambda x: -x[1]),
+                           prev_week=(ws - timedelta(days=7)).isoformat(),
+                           next_week=(ws + timedelta(days=7)).isoformat(),
+                           billable_gross=pay_split(billable)[0],
+                           submission=submitted_weeks().get(ws.isoformat()),
+                           target=fnum(settings().get("week_target_hours"), 38))
+
+
+@app.route("/time/new", methods=["POST"])
+@login_required
+def time_new():
+    e = entry_from_form(request.form)
+    if e["hours"] <= 0:
+        flash("Add hours, or a start and end time.", "error")
+    else:
+        db().execute("INSERT INTO time_entries(entry_date, start_time, end_time, hours, activity, description, billable, created_at) "
+                     "VALUES (:entry_date,:start_time,:end_time,:hours,:activity,:description,:billable,:c)",
+                     {**e, "c": now().isoformat()})
+        db().commit()
+        flash(f"Logged {hm(e['hours'])} on {au_date(e['entry_date'])}.")
+    return redirect(url_for("timesheet", week=e["entry_date"]))
+
+
+@app.route("/time/<int:eid>/edit", methods=["GET", "POST"])
+@login_required
+def time_edit(eid):
+    row = db().execute("SELECT * FROM time_entries WHERE id=?", (eid,)).fetchone() or abort(404)
+    if request.method == "POST":
+        e = entry_from_form(request.form)
+        db().execute("UPDATE time_entries SET entry_date=:entry_date, start_time=:start_time, end_time=:end_time, "
+                     "hours=:hours, activity=:activity, description=:description, billable=:billable WHERE id=:id",
+                     {**e, "id": eid})
+        db().commit()
+        flash("Entry updated.")
+        return redirect(url_for("timesheet", week=e["entry_date"]))
+    return render_template("time_edit.html", e=row)
+
+
+@app.route("/time/<int:eid>/delete", methods=["POST"])
+@login_required
+def time_delete(eid):
+    row = db().execute("SELECT entry_date FROM time_entries WHERE id=?", (eid,)).fetchone() or abort(404)
+    db().execute("DELETE FROM time_entries WHERE id=?", (eid,))
+    db().commit()
+    flash("Entry deleted.")
+    return redirect(url_for("timesheet", week=row["entry_date"]))
+
+
+@app.route("/time/export.csv")
+@login_required
+def time_export():
+    t = today()
+    start = parse_date(request.args.get("from"), t.replace(day=1))
+    end = parse_date(request.args.get("to"), t)
+    rows = db().execute("SELECT * FROM time_entries WHERE entry_date BETWEEN ? AND ? "
+                        "ORDER BY entry_date, start_time", (start.isoformat(), end.isoformat())).fetchall()
+    s = settings()
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Date", "Day", "Start", "End", "Hours", "Activity", "Description", "Paid time",
+                "Agency", "Client"])
+    for r in rows:
+        d = parse_date(r["entry_date"])
+        w.writerow([d.strftime("%d/%m/%Y"), d.strftime("%a"), r["start_time"] or "", r["end_time"] or "",
+                    f"{r['hours']:.2f}", r["activity"] or "", r["description"] or "",
+                    "Yes" if r["billable"] else "No", s["agency_name"], s["client_name"]])
+    w.writerow([])
+    w.writerow(["Total", "", "", "", f"{sum(r['hours'] for r in rows):.2f}"])
+    w.writerow(["Paid time", "", "", "", f"{sum(r['hours'] for r in rows if r['billable']):.2f}"])
+    fname = f"timesheet_{start.strftime('%Y%m%d')}-{end.strftime('%Y%m%d')}.csv"
+    return Response("﻿" + buf.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+@app.route("/time/report")
+@login_required
+def time_report():
+    t = today()
+    start = parse_date(request.args.get("from"), t.replace(day=1))
+    end = parse_date(request.args.get("to"), t)
+    rows = db().execute("SELECT * FROM time_entries WHERE entry_date BETWEEN ? AND ? ORDER BY entry_date, start_time",
+                        (start.isoformat(), end.isoformat())).fetchall()
+    return render_template("time_report.html", rows=rows, start=start, end=end,
+                           total=sum(r["hours"] for r in rows),
+                           paid=sum(r["hours"] for r in rows if r["billable"]))
+
+
+# ---------------------------------------------------------------- pay (PAYG)
+
+@app.route("/pay")
+@login_required
+def pay():
+    t = today()
+    rate = fnum(settings().get("hourly_rate"))
+    super_rate = fnum(settings().get("super_rate"), 12) / 100
+    q = db().execute
+    submitted = {r["period_from"]: r for r in q("SELECT * FROM submissions")}
+    slips_by_period = {}
+    for r in q("SELECT * FROM payslips"):
+        slips_by_period.setdefault(r["period_from"], []).append(r)
+    periods = []
+    for off in range(0, -7, -1):
+        ps, pe = pay_period(t, off)
+        if off < 0 and settings().get("contract_start") and pe < parse_date(settings()["contract_start"], date.min):
+            break
+        hours = hours_between(ps, pe)
+        slips = slips_by_period.get(ps.isoformat(), [])
+        actual = sum(fnum(x["gross"]) for x in slips) if slips else None
+        expected, exp_super = pay_split(hours)
+        weeks, wk = [], week_start(ps)
+        while wk <= pe:
+            weeks.append(wk)
+            wk += timedelta(days=7)
+        done = sum(1 for w in weeks if w.isoformat() in submitted)
+        periods.append({"start": ps, "end": pe, "hours": hours, "expected": expected, "exp_super": exp_super,
+                        "actual": actual, "diff": None if actual is None else round(actual - expected, 2),
+                        "weeks": weeks, "weeks_done": done, "current": off == 0,
+                        "finished": pe < t})
+    fys = fy_start(t)
+    ytd = q("SELECT COALESCE(SUM(gross),0) g, COALESCE(SUM(tax),0) t, COALESCE(SUM(net),0) n, "
+            "COALESCE(SUM(super),0) s, COALESCE(SUM(hours_paid),0) h FROM payslips WHERE pay_date >= ?",
+            (fys.isoformat(),)).fetchone()
+    slips = q("SELECT * FROM payslips ORDER BY pay_date DESC, id DESC").fetchall()
+    edit_id = request.args.get("edit", type=int)
+    edit = q("SELECT * FROM payslips WHERE id=?", (edit_id,)).fetchone() if edit_id else None
+    last_finished = next((p for p in periods if p["finished"]), periods[-1] if periods else None)
+    return render_template("pay.html", periods=periods, ytd=ytd, fys=fys, slips=slips, edit=edit,
+                           rate=rate, super_rate=super_rate, default_period=last_finished,
+                           inclusive=settings().get("rate_includes_super") == "1",
+                           submitted_keys=set(submitted), today_date=t)
+
+
+@app.route("/pay/submit", methods=["POST"])
+@login_required
+def pay_submit():
+    ps = parse_date(request.form.get("from"))
+    pe = parse_date(request.form.get("to"))
+    if not ps or not pe:
+        abort(400)
+    if request.form.get("undo"):
+        db().execute("DELETE FROM submissions WHERE period_from=?", (ps.isoformat(),))
+        flash("Marked as not submitted.")
+    else:
+        db().execute("INSERT INTO submissions(period_from, period_to, hours, submitted_at) VALUES (?,?,?,?) "
+                     "ON CONFLICT(period_from) DO UPDATE SET hours=excluded.hours, submitted_at=excluded.submitted_at",
+                     (ps.isoformat(), pe.isoformat(), hours_between(ps, pe), now().isoformat()))
+        flash(f"Timesheet for {au_date(ps)} to {au_date(pe)} marked as submitted.")
+    db().commit()
+    nxt = request.form.get("next", "")
+    return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("pay"))
+
+
+@app.route("/pay/payslips/save", methods=["POST"])
+@login_required
+def payslip_save():
+    f = request.form
+    pay_date = parse_date(f.get("pay_date"), today())
+    data = {"pay_date": pay_date.isoformat(),
+            "period_from": (parse_date(f.get("period_from")) or pay_date).isoformat(),
+            "period_to": (parse_date(f.get("period_to")) or pay_date).isoformat(),
+            "hours_paid": fnum(f.get("hours_paid"), None), "gross": fnum(f.get("gross"), 0),
+            "tax": fnum(f.get("tax"), 0), "net": fnum(f.get("net"), None), "super": fnum(f.get("super"), 0),
+            "notes": f.get("notes", "").strip()}
+    if data["net"] is None:
+        data["net"] = round(data["gross"] - data["tax"], 2)
+    pid = f.get("id", type=int)
+    if pid:
+        db().execute("UPDATE payslips SET pay_date=:pay_date, period_from=:period_from, period_to=:period_to, "
+                     "hours_paid=:hours_paid, gross=:gross, tax=:tax, net=:net, super=:super, notes=:notes WHERE id=:id",
+                     {**data, "id": pid})
+    else:
+        db().execute("INSERT INTO payslips(pay_date, period_from, period_to, hours_paid, gross, tax, net, super, notes, created_at) "
+                     "VALUES (:pay_date,:period_from,:period_to,:hours_paid,:gross,:tax,:net,:super,:notes,:t)",
+                     {**data, "t": now().isoformat()})
+    db().commit()
+    flash("Payslip saved.")
+    return redirect(url_for("pay"))
+
+
+@app.route("/pay/payslips/<int:pid>/delete", methods=["POST"])
+@login_required
+def payslip_delete(pid):
+    db().execute("DELETE FROM payslips WHERE id=?", (pid,))
+    db().commit()
+    flash("Payslip deleted.")
+    return redirect(url_for("pay"))
+
+
+@app.route("/pay/payslips.csv")
+@login_required
+def payslips_csv():
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Pay date", "Period from", "Period to", "Hours paid", "Gross", "Tax withheld", "Net", "Super", "Notes"])
+    for r in db().execute("SELECT * FROM payslips ORDER BY pay_date"):
+        w.writerow([au_date(r["pay_date"]), au_date(r["period_from"]), au_date(r["period_to"]),
+                    "" if r["hours_paid"] is None else f"{r['hours_paid']:.2f}",
+                    f"{r['gross']:.2f}", f"{r['tax']:.2f}", f"{r['net']:.2f}", f"{r['super']:.2f}", r["notes"] or ""])
+    return Response("\ufeff" + buf.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="payslips.csv"'})
+
+
+# ---------------------------------------------------------------- notes
+
+NOTE_KINDS = {"note": "Notes", "meeting": "Meeting notes", "doc": "Docs"}
+
+
+@app.route("/notes")
+@login_required
+def notes():
+    kind = request.args.get("kind", "")
+    qtext = request.args.get("q", "").strip()
+    sql, params = "SELECT * FROM notes WHERE 1=1", []
+    if kind in NOTE_KINDS:
+        sql += " AND kind=?"
+        params.append(kind)
+    if qtext:
+        sql += " AND (title LIKE ? OR body LIKE ? OR tags LIKE ? OR attendees LIKE ?)"
+        params += [f"%{qtext}%"] * 4
+    sql += " ORDER BY pinned DESC, COALESCE(NULLIF(note_date,''), substr(created_at,1,10)) DESC, id DESC"
+    rows = db().execute(sql, params).fetchall()
+    return render_template("notes.html", rows=rows, kind=kind, q=qtext, kinds=NOTE_KINDS)
+
+
+@app.route("/notes/new", methods=["GET", "POST"])
+@app.route("/notes/<int:nid>/edit", methods=["GET", "POST"])
+@login_required
+def note_edit(nid=None):
+    row = None
+    if nid:
+        row = db().execute("SELECT * FROM notes WHERE id=?", (nid,)).fetchone() or abort(404)
+    if request.method == "POST":
+        f = request.form
+        data = {"kind": f.get("kind", "note") if f.get("kind") in NOTE_KINDS else "note",
+                "title": f.get("title", "").strip() or "Untitled",
+                "note_date": (parse_date(f.get("note_date")) or today()).isoformat(),
+                "attendees": f.get("attendees", "").strip(), "tags": f.get("tags", "").strip(),
+                "body": f.get("body", ""), "pinned": 1 if f.get("pinned") else 0, "t": now().isoformat()}
+        if nid:
+            db().execute("UPDATE notes SET kind=:kind, title=:title, note_date=:note_date, attendees=:attendees, "
+                         "tags=:tags, body=:body, pinned=:pinned, updated_at=:t WHERE id=:id", {**data, "id": nid})
+        else:
+            nid = db().execute("INSERT INTO notes(kind, title, note_date, attendees, tags, body, pinned, created_at, updated_at) "
+                               "VALUES (:kind,:title,:note_date,:attendees,:tags,:body,:pinned,:t,:t)", data).lastrowid
+        db().commit()
+        flash("Saved.")
+        return redirect(url_for("note_view", nid=nid))
+    kind = request.args.get("kind", "note")
+    template_body = ""
+    if not row and kind == "meeting":
+        template_body = "## Agenda\n\n- \n\n## Notes\n\n- \n\n## Decisions\n\n- \n\n## Actions\n\n- [ ] \n"
+    return render_template("note_edit.html", n=row, kind=kind, template_body=template_body, kinds=NOTE_KINDS)
+
+
+@app.route("/notes/<int:nid>")
+@login_required
+def note_view(nid):
+    row = db().execute("SELECT * FROM notes WHERE id=?", (nid,)).fetchone() or abort(404)
+    return render_template("note_view.html", n=row, kinds=NOTE_KINDS)
+
+
+@app.route("/notes/<int:nid>/delete", methods=["POST"])
+@login_required
+def note_delete(nid):
+    db().execute("DELETE FROM notes WHERE id=?", (nid,))
+    db().commit()
+    flash("Note deleted.")
+    return redirect(url_for("notes"))
+
+
+@app.route("/notes/<int:nid>/actions-to-tasks", methods=["POST"])
+@login_required
+def note_actions(nid):
+    row = db().execute("SELECT * FROM notes WHERE id=?", (nid,)).fetchone() or abort(404)
+    count = 0
+    for line in (row["body"] or "").splitlines():
+        line = line.strip()
+        if line.startswith("- [ ] ") and line[6:].strip():
+            db().execute("INSERT INTO tasks(title, status, priority, notes, created_at) VALUES (?,?,?,?,?)",
+                         (line[6:].strip(), "todo", "normal", f"From: {row['title']}", now().isoformat()))
+            count += 1
+    db().commit()
+    flash(f"Added {count} task{'s' if count != 1 else ''} from unchecked actions." if count else "No unchecked actions (- [ ] ...) found.")
+    return redirect(url_for("note_view", nid=nid))
+
+
+# ---------------------------------------------------------------- simple lists: contacts, links
+
+LIST_TYPES = {
+    "contacts": {"table": "contacts", "label": "Contacts", "single": "contact",
+                 "fields": [("name", "Name", "text", True), ("role", "Role", "text", False),
+                            ("company", "Company", "text", False), ("email", "Email", "email", False),
+                            ("phone", "Phone", "tel", False), ("notes", "Notes", "textarea", False)],
+                 "order": "company, name"},
+    "links": {"table": "links", "label": "Links", "single": "link",
+              "fields": [("title", "Title", "text", True), ("url", "URL", "url", True),
+                         ("category", "Category", "text", False), ("notes", "Notes", "textarea", False)],
+              "order": "COALESCE(category, ''), title"},
+}
+
+
+@app.route("/<any(contacts, links):kind>")
+@login_required
+def simple_list(kind):
+    cfg = LIST_TYPES[kind]
+    qtext = request.args.get("q", "").strip()
+    sql = f"SELECT * FROM {cfg['table']}"
+    params = []
+    if qtext:
+        cols = [f[0] for f in cfg["fields"]]
+        sql += " WHERE " + " OR ".join(f"{c} LIKE ?" for c in cols)
+        params = [f"%{qtext}%"] * len(cols)
+    rows = db().execute(sql + f" ORDER BY {cfg['order']}", params).fetchall()
+    edit_id = request.args.get("edit", type=int)
+    edit_row = None
+    if edit_id:
+        edit_row = db().execute(f"SELECT * FROM {cfg['table']} WHERE id=?", (edit_id,)).fetchone()
+    cats = sorted({r["category"] for r in rows if "category" in r.keys() and r["category"]}) if kind == "links" else []
+    return render_template(f"{kind}.html", rows=rows, cfg=cfg, kind=kind, q=qtext, edit=edit_row, cats=cats)
+
+
+@app.route("/<any(contacts, links):kind>/save", methods=["POST"])
+@login_required
+def simple_save(kind):
+    cfg = LIST_TYPES[kind]
+    cols = [f[0] for f in cfg["fields"]]
+    vals = {c: request.form.get(c, "").strip() for c in cols}
+    if kind == "links" and vals["url"] and not re.match(r"https?://", vals["url"], re.I):
+        vals["url"] = "https://" + vals["url"].split("://", 1)[-1]
+    if not all(vals[f[0]] for f in cfg["fields"] if f[3]):
+        flash("Fill in the required fields.", "error")
+        return redirect(url_for("simple_list", kind=kind))
+    rid = request.form.get("id", type=int)
+    if rid:
+        db().execute(f"UPDATE {cfg['table']} SET " + ", ".join(f"{c}=:{c}" for c in cols) + " WHERE id=:id",
+                     {**vals, "id": rid})
+    else:
+        db().execute(f"INSERT INTO {cfg['table']}({', '.join(cols)}, created_at) VALUES ("
+                     + ", ".join(f":{c}" for c in cols) + ", :t)", {**vals, "t": now().isoformat()})
+    db().commit()
+    flash("Saved.")
+    return redirect(url_for("simple_list", kind=kind))
+
+
+@app.route("/<any(contacts, links):kind>/<int:rid>/delete", methods=["POST"])
+@login_required
+def simple_delete(kind, rid):
+    db().execute(f"DELETE FROM {LIST_TYPES[kind]['table']} WHERE id=?", (rid,))
+    db().commit()
+    flash("Deleted.")
+    return redirect(url_for("simple_list", kind=kind))
+
+
+@app.route("/contacts.vcf")
+@login_required
+def contacts_vcf():
+    out = []
+    for r in db().execute("SELECT * FROM contacts ORDER BY name"):
+        out += ["BEGIN:VCARD", "VERSION:3.0", f"FN:{r['name']}"]
+        if r["company"]:
+            out.append(f"ORG:{r['company']}")
+        if r["role"]:
+            out.append(f"TITLE:{r['role']}")
+        if r["email"]:
+            out.append(f"EMAIL;TYPE=WORK:{r['email']}")
+        if r["phone"]:
+            out.append(f"TEL;TYPE=WORK:{r['phone']}")
+        if r["notes"]:
+            out.append("NOTE:" + r["notes"].replace("\n", "\\n"))
+        out.append("END:VCARD")
+    return Response("\r\n".join(out) + "\r\n", mimetype="text/vcard",
+                    headers={"Content-Disposition": 'attachment; filename="contacts.vcf"'})
+
+
+# ---------------------------------------------------------------- files
+
+@app.route("/files", methods=["GET", "POST"])
+@login_required
+def files():
+    if request.method == "POST":
+        uploaded = request.files.getlist("files")
+        count = 0
+        for f in uploaded:
+            if not f or not f.filename:
+                continue
+            stored = f"{uuid.uuid4().hex[:12]}_{secure_filename(f.filename) or 'file'}"
+            path = os.path.join(UPLOAD_DIR, stored)
+            f.save(path)
+            db().execute("INSERT INTO files(stored_name, original_name, size, category, notes, uploaded_at) VALUES (?,?,?,?,?,?)",
+                         (stored, f.filename, os.path.getsize(path), request.form.get("category", "").strip(),
+                          request.form.get("notes", "").strip(), now().isoformat()))
+            count += 1
+        db().commit()
+        flash(f"Uploaded {count} file{'s' if count != 1 else ''}." if count else "Choose at least one file.",
+              None if count else "error")
+        return redirect(url_for("files"))
+    qtext = request.args.get("q", "").strip()
+    sql, params = "SELECT * FROM files", []
+    if qtext:
+        sql += " WHERE original_name LIKE ? OR category LIKE ? OR notes LIKE ?"
+        params = [f"%{qtext}%"] * 3
+    rows = db().execute(sql + " ORDER BY uploaded_at DESC", params).fetchall()
+    cats = sorted({r["category"] for r in db().execute("SELECT DISTINCT category FROM files") if r["category"]})
+    return render_template("files.html", rows=rows, q=qtext, cats=cats)
+
+
+@app.route("/files/<int:fid>")
+@login_required
+def file_download(fid):
+    r = db().execute("SELECT * FROM files WHERE id=?", (fid,)).fetchone() or abort(404)
+    inline = request.args.get("view") == "1"
+    return send_from_directory(UPLOAD_DIR, r["stored_name"], download_name=r["original_name"],
+                               as_attachment=not inline)
+
+
+@app.route("/files/<int:fid>/delete", methods=["POST"])
+@login_required
+def file_delete(fid):
+    r = db().execute("SELECT * FROM files WHERE id=?", (fid,)).fetchone() or abort(404)
+    try:
+        os.remove(os.path.join(UPLOAD_DIR, r["stored_name"]))
+    except FileNotFoundError:
+        pass
+    db().execute("DELETE FROM files WHERE id=?", (fid,))
+    db().commit()
+    flash("File deleted.")
+    return redirect(url_for("files"))
+
+
+# ---------------------------------------------------------------- tasks
+
+@app.route("/tasks")
+@login_required
+def tasks():
+    show_done = request.args.get("done") == "1"
+    rows = db().execute("SELECT * FROM tasks ORDER BY "
+                        "CASE WHEN due_date IS NULL OR due_date='' THEN 1 ELSE 0 END, due_date, "
+                        "CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, id").fetchall()
+    cols = {"todo": [], "doing": [], "done": []}
+    for r in rows:
+        cols.setdefault(r["status"], []).append(r)
+    cols["done"] = sorted(cols["done"], key=lambda r: r["completed_at"] or "", reverse=True)
+    if not show_done:
+        cols["done"] = cols["done"][:10]
+    edit_id = request.args.get("edit", type=int)
+    edit = db().execute("SELECT * FROM tasks WHERE id=?", (edit_id,)).fetchone() if edit_id else None
+    return render_template("tasks.html", cols=cols, edit=edit, show_done=show_done, today=today().isoformat())
+
+
+@app.route("/tasks/save", methods=["POST"])
+@login_required
+def task_save():
+    f = request.form
+    title = f.get("title", "").strip()
+    if not title:
+        flash("Give the task a title.", "error")
+        return redirect(url_for("tasks"))
+    due = parse_date(f.get("due_date"))
+    data = {"title": title, "priority": f.get("priority", "normal"), "due": due.isoformat() if due else "",
+            "notes": f.get("notes", "").strip()}
+    tid = f.get("id", type=int)
+    if tid:
+        db().execute("UPDATE tasks SET title=:title, priority=:priority, due_date=:due, notes=:notes WHERE id=:id",
+                     {**data, "id": tid})
+    else:
+        db().execute("INSERT INTO tasks(title, status, priority, due_date, notes, created_at) "
+                     "VALUES (:title,'todo',:priority,:due,:notes,:t)", {**data, "t": now().isoformat()})
+    db().commit()
+    return redirect(url_for("tasks"))
+
+
+@app.route("/tasks/<int:tid>/status", methods=["POST"])
+@login_required
+def task_status(tid):
+    status = request.form.get("status")
+    if status in ("todo", "doing", "done"):
+        db().execute("UPDATE tasks SET status=?, completed_at=? WHERE id=?",
+                     (status, now().isoformat() if status == "done" else None, tid))
+        db().commit()
+    return redirect(request.referrer or url_for("tasks"))
+
+
+@app.route("/tasks/<int:tid>/delete", methods=["POST"])
+@login_required
+def task_delete(tid):
+    db().execute("DELETE FROM tasks WHERE id=?", (tid,))
+    db().commit()
+    flash("Task deleted.")
+    return redirect(url_for("tasks"))
+
+
+# ---------------------------------------------------------------- search
+
+@app.route("/search")
+@login_required
+def search():
+    qtext = request.args.get("q", "").strip()
+    results = {}
+    if qtext:
+        like = f"%{qtext}%"
+        q = db().execute
+        results = {
+            "Notes": [(url_for("note_view", nid=r["id"]), r["title"], NOTE_KINDS.get(r["kind"], ""))
+                      for r in q("SELECT * FROM notes WHERE title LIKE ? OR body LIKE ? OR tags LIKE ? OR attendees LIKE ? "
+                                 "ORDER BY note_date DESC LIMIT 25", [like] * 4)],
+            "Tasks": [(url_for("tasks", edit=r["id"]), r["title"], r["status"])
+                      for r in q("SELECT * FROM tasks WHERE title LIKE ? OR notes LIKE ? LIMIT 25", [like] * 2)],
+            "Contacts": [(url_for("simple_list", kind="contacts", edit=r["id"]), r["name"],
+                          " · ".join(p for p in (r["role"], r["company"]) if p))
+                         for r in q("SELECT * FROM contacts WHERE name LIKE ? OR role LIKE ? OR company LIKE ? "
+                                    "OR email LIKE ? OR notes LIKE ? LIMIT 25", [like] * 5)],
+            "Links": [(r["url"], r["title"], r["category"] or "")
+                      for r in q("SELECT * FROM links WHERE title LIKE ? OR url LIKE ? OR notes LIKE ? OR category LIKE ? LIMIT 25", [like] * 4)],
+            "Files": [(url_for("file_download", fid=r["id"]), r["original_name"], r["category"] or "")
+                      for r in q("SELECT * FROM files WHERE original_name LIKE ? OR notes LIKE ? OR category LIKE ? LIMIT 25", [like] * 3)],
+            "Time entries": [(url_for("time_edit", eid=r["id"]), r["description"] or r["activity"] or "Entry",
+                              f"{au_date(r['entry_date'])} · {hm(r['hours'])}")
+                             for r in q("SELECT * FROM time_entries WHERE description LIKE ? OR activity LIKE ? "
+                                        "ORDER BY entry_date DESC LIMIT 25", [like] * 2)],
+        }
+    return render_template("search.html", q=qtext, results=results)
+
+
+# ---------------------------------------------------------------- settings & backup
+
+SETTINGS_GROUPS = [
+    ("Contract", [("agency_name", "Agency (who pays you)"), ("client_name", "End client"),
+                  ("project_name", "Project or role"), ("contract_start", "Contract start"),
+                  ("contract_end", "Contract end")]),
+    ("Pay", [("hourly_rate", "Hourly rate (AUD)"), ("rate_includes_super", "Rate includes super?"),
+             ("super_rate", "Super rate (%)"), ("pay_frequency", "Pay frequency"),
+             ("pay_period_start", "First day of a pay period")]),
+    ("Time", [("rounding_minutes", "Timer rounding (minutes)"), ("week_target_hours", "Weekly target hours"),
+              ("activities", "Activities (one per line)")]),
+    ("Timesheets", [("your_name", "Your name"), ("employee_id", "Employee or contractor ID"),
+                    ("approver_name", "Timesheet approver"), ("timesheet_due_day", "Timesheet due day"),
+                    ("timesheet_due", "Due details (shown on reminders)")]),
+]
+TEXTAREAS = {"activities"}
+SELECTS = {"pay_frequency": [("weekly", "Weekly"), ("fortnightly", "Fortnightly"), ("monthly", "Monthly")],
+           "timesheet_due_day": [("fri", "Friday of the same week"), ("mon", "Monday after the week")],
+           "rate_includes_super": [("0", "No, super is paid on top"), ("1", "Yes, super comes out of the rate")]}
+
+
+# ---------------------------------------------------------------- starter content
+
+# Personal starter content is never baked into the image. It's read from the data
+# folder (drop starter.json into appdata) or uploaded on the Settings page.
+STARTER_PATH = os.path.join(DATA_DIR, "starter.json")
+
+
+def import_starter(conn, overwrite_settings, data=None):
+    """Load starter content: settings, notes, contacts, links, tasks. Skips items that already exist."""
+    if data is None:
+        if not os.path.exists(STARTER_PATH):
+            return None
+        with open(STARTER_PATH, encoding="utf-8") as fh:
+            data = json.load(fh)
+    if not isinstance(data, dict):
+        raise ValueError("Starter file must be a JSON object")
+    stamp = now().isoformat()
+    counts = {"notes": 0, "contacts": 0, "links": 0, "tasks": 0}
+    for k, v in data.get("settings", {}).items():
+        cur = conn.execute("SELECT value FROM settings WHERE key=?", (k,)).fetchone()
+        if overwrite_settings or cur is None or cur[0] in ("", DEFAULT_SETTINGS.get(k)):
+            conn.execute("INSERT INTO settings(key, value) VALUES(?, ?) "
+                         "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (k, str(v)))
+    for n in data.get("notes", []):
+        if conn.execute("SELECT 1 FROM notes WHERE title=?", (n["title"],)).fetchone():
+            continue
+        conn.execute("INSERT INTO notes(kind, title, note_date, attendees, tags, body, pinned, created_at, updated_at) "
+                     "VALUES (?,?,?,?,?,?,?,?,?)",
+                     (n.get("kind", "doc"), n["title"], n.get("note_date", today().isoformat()), n.get("attendees", ""),
+                      n.get("tags", ""), n.get("body", ""), 1 if n.get("pinned") else 0, stamp, stamp))
+        counts["notes"] += 1
+    for c in data.get("contacts", []):
+        if conn.execute("SELECT 1 FROM contacts WHERE name=?", (c["name"],)).fetchone():
+            continue
+        conn.execute("INSERT INTO contacts(name, role, company, email, phone, notes, created_at) VALUES (?,?,?,?,?,?,?)",
+                     (c["name"], c.get("role", ""), c.get("company", ""), c.get("email", ""), c.get("phone", ""),
+                      c.get("notes", ""), stamp))
+        counts["contacts"] += 1
+    for l in data.get("links", []):
+        if conn.execute("SELECT 1 FROM links WHERE url=?", (l["url"],)).fetchone():
+            continue
+        conn.execute("INSERT INTO links(title, url, category, notes, created_at) VALUES (?,?,?,?,?)",
+                     (l["title"], l["url"], l.get("category", ""), l.get("notes", ""), stamp))
+        counts["links"] += 1
+    for t in data.get("tasks", []):
+        if conn.execute("SELECT 1 FROM tasks WHERE title=?", (t["title"],)).fetchone():
+            continue
+        conn.execute("INSERT INTO tasks(title, status, priority, due_date, notes, created_at) VALUES (?,?,?,?,?,?)",
+                     (t["title"], t.get("status", "todo"), t.get("priority", "normal"), t.get("due_date", ""),
+                      t.get("notes", ""), stamp))
+        counts["tasks"] += 1
+    conn.execute("INSERT INTO settings(key, value) VALUES('starter_imported', ?) "
+                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (stamp,))
+    conn.commit()
+    return counts
+
+
+@app.route("/settings/import-starter", methods=["POST"])
+@login_required
+def starter_import_route():
+    upload = request.files.get("starter")
+    data = None
+    if upload and upload.filename:
+        try:
+            data = json.load(upload.stream)
+        except (ValueError, UnicodeDecodeError):
+            flash("That file isn't valid starter JSON.", "error")
+            return redirect(url_for("settings_page"))
+    try:
+        counts = import_starter(db(), overwrite_settings=False, data=data)
+    except (ValueError, KeyError, TypeError):
+        flash("That file isn't in the starter format.", "error")
+        return redirect(url_for("settings_page"))
+    g.pop("settings", None)
+    if counts is None:
+        flash("Choose a starter file to import.", "error")
+    else:
+        flash("Imported {notes} notes, {contacts} contacts, {links} links and {tasks} tasks.".format(**counts))
+    return redirect(url_for("settings_page"))
+
+
+@app.route("/settings", methods=["GET", "POST"])
+@login_required
+def settings_page():
+    if request.method == "POST":
+        for _group, fields in SETTINGS_GROUPS:
+            for key, _label in fields:
+                if key in request.form:
+                    set_setting(key, request.form.get(key, "").strip())
+        db().commit()
+        flash("Settings saved.")
+        return redirect(url_for("settings_page"))
+    return render_template("settings.html", groups=SETTINGS_GROUPS, textareas=TEXTAREAS, selects=SELECTS,
+                           starter_in_data=os.path.exists(STARTER_PATH))
+
+
+@app.route("/backup.zip")
+@login_required
+def backup():
+    buf = io.BytesIO()
+    snap = os.path.join(DATA_DIR, ".backup.db")
+    src = sqlite3.connect(DB_PATH)
+    dst = sqlite3.connect(snap)
+    src.backup(dst)
+    src.close()
+    dst.close()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.write(snap, "hub.db")
+        for name in os.listdir(UPLOAD_DIR):
+            z.write(os.path.join(UPLOAD_DIR, name), f"uploads/{name}")
+    os.remove(snap)
+    buf.seek(0)
+    return send_file(buf, mimetype="application/zip", as_attachment=True,
+                     download_name=f"contract-hub-backup-{today().strftime('%Y%m%d')}.zip")
+
+
+@app.route("/healthz")
+def healthz():
+    return "ok"
+
+
+init_db()
+if not os.environ.get("SKIP_STARTER"):
+    _c = sqlite3.connect(DB_PATH)
+    _empty = not _c.execute("SELECT 1 FROM notes UNION SELECT 1 FROM time_entries UNION SELECT 1 FROM tasks LIMIT 1").fetchone()
+    _done = (_c.execute("SELECT value FROM settings WHERE key='starter_imported'").fetchone() or [""])[0]
+    if _empty and not _done:
+        with app.app_context():
+            import_starter(_c, overwrite_settings=True)
+    _c.close()
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=8080, debug=True)

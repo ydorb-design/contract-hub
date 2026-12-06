@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Log in · Contract Hub</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="login-body">
+  <form method="post" class="card login-card stack">
+    <div>
+      <span class="brand-mark" aria-hidden="true"></span>
+      <h1>Contract Hub</h1>
+    </div>
+    {% if error %}<p class="toast toast-error" role="alert">{{ error }}</p>{% endif %}
+    <div class="field">
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" autofocus required>
+    </div>
+    <button class="btn btn-primary btn-block">Log in</button>
+  </form>
+</body>
+</html>

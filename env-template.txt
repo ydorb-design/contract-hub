@@ -1,0 +1,21 @@
+# Contract Hub settings. Change every "changeme" value.
+
+# Where your data (database + uploaded files) is stored
+HUB_DATA=/mnt/user/appdata/contract-hub
+
+# Port you'll open in the browser: http://YOUR-UNRAID-IP:7091
+HUB_PORT=7091
+
+TZ=Australia/Hobart
+
+# Password for logging in
+APP_PASSWORD=changeme
+
+# 32+ random characters (any password manager can generate one). Keeps you logged in securely.
+SECRET_KEY=changeme_at_least_32_random_characters
+
+# Starting names. After first run you can change these in the app's Settings page.
+AGENCY_NAME=NRI/Pragma
+CLIENT_NAME=Client TBC
+
+MAX_UPLOAD_MB=200

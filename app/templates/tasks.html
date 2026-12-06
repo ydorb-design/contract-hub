@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Tasks{% endblock %}
+{% macro task_card(t) %}
+<li class="task {% if t.priority == 'high' %}is-high{% endif %} {% if edit and edit.id == t.id %}is-editing{% endif %}">
+  <div class="task-top">
+    <form method="post" action="{{ url_for('task_status', tid=t.id) }}">
+      <input type="hidden" name="status" value="{{ 'todo' if t.status == 'done' else 'done' }}">
+      <button class="check-btn {% if t.status == 'done' %}is-checked{% endif %}" aria-label="{{ 'Reopen' if t.status == 'done' else 'Complete' }} {{ t.title }}"></button>
+    </form>
+    <a class="grow task-title" href="{{ url_for('tasks', edit=t.id) }}#form">{{ t.title }}</a>
+  </div>
+  <div class="row-meta">
+    {% if t.priority == 'high' %}<span class="pill pill-red">High</span>{% elif t.priority == 'low' %}<span class="pill">Low</span>{% endif %}
+    {% if t.due_date %}<span class="{% if t.status != 'done' and t.due_date < today %}overdue{% endif %}">Due {{ t.due_date | au_date }}</span>{% endif %}
+    {% if t.notes %}<span class="muted">{{ t.notes | truncate(60) }}</span>{% endif %}
+  </div>
+  {% if t.status != 'done' %}
+  <form method="post" action="{{ url_for('task_status', tid=t.id) }}" class="task-move">
+    {% if t.status == 'todo' %}<button class="btn-link small" name="status" value="doing">Start</button>
+    {% else %}<button class="btn-link small" name="status" value="todo">Move back to to do</button>{% endif %}
+  </form>
+  {% endif %}
+</li>
+{% endmacro %}
+{% block content %}
+<header class="page-head"><div><h1>Tasks</h1></div></header>
+
+<div class="split">
+  <div class="board">
+    {% for key, label in [('todo', 'To do'), ('doing', 'In progress'), ('done', 'Done')] %}
+    <section class="column">
+      <h2>{{ label }} <span class="count">{{ cols[key] | length }}</span></h2>
+      <ul class="task-list">
+        {% for t in cols[key] %}{{ task_card(t) }}{% else %}<li class="empty small">Nothing here</li>{% endfor %}
+      </ul>
+      {% if key == 'done' and not show_done and cols.done | length >= 10 %}<a class="small" href="{{ url_for('tasks', done=1) }}">Show all done</a>{% endif %}
+    </section>
+    {% endfor %}
+  </div>
+
+  <section class="card side-form form-first" id="form">
+    <div class="card-head"><h2>{{ 'Edit task' if edit else 'Add task' }}</h2>{% if edit %}<a href="{{ url_for('tasks') }}">Cancel</a>{% endif %}</div>
+    <form method="post" action="{{ url_for('task_save') }}" class="stack">
+      {% if edit %}<input type="hidden" name="id" value="{{ edit.id }}">{% endif %}
+      <div class="field"><label for="t-title">Task</label><input id="t-title" name="title" value="{{ edit.title if edit else '' }}" required {% if not edit %}autofocus{% endif %}></div>
+      <div class="form-grid two">
+        <div class="field"><label for="t-due">Due</label><input id="t-due" type="date" name="due_date" value="{{ edit.due_date if edit else '' }}"></div>
+        <div class="field"><label for="t-pri">Priority</label>
+          <select id="t-pri" name="priority">{% for p in ['high', 'normal', 'low'] %}<option value="{{ p }}" {% if (edit.priority if edit else 'normal') == p %}selected{% endif %}>{{ p | capitalize }}</option>{% endfor %}</select></div>
+      </div>
+      <div class="field"><label for="t-notes">Notes <span class="muted">(optional)</span></label><textarea id="t-notes" name="notes" rows="3">{{ edit.notes if edit else '' }}</textarea></div>
+      <button class="btn btn-primary btn-block">{{ 'Save' if edit else 'Add task' }}</button>
+    </form>
+    {% if edit %}
+    <form method="post" action="{{ url_for('task_delete', tid=edit.id) }}" data-confirm="Delete this task?"><button class="btn-link danger">Delete task</button></form>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

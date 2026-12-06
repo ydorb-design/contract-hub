@@ -1,0 +1,8 @@
+.git
+.github
+**/__pycache__
+**/*.pyc
+**/starter.json
+*.md
+compose.yaml
+env-template.txt
