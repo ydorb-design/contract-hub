@@ -1145,19 +1145,22 @@ def search():
 # ---------------------------------------------------------------- settings & backup
 
 SETTINGS_GROUPS = [
-    ("Contract", [("agency_name", "Agency (who pays you)"), ("client_name", "End client"),
-                  ("project_name", "Project or role"), ("contract_start", "Contract start"),
-                  ("contract_end", "Contract end")]),
-    ("Pay", [("hourly_rate", "Hourly rate (AUD)"), ("rate_includes_super", "Rate includes super?"),
-             ("super_rate", "Super rate (%)"), ("pay_frequency", "Pay frequency"),
-             ("pay_period_start", "First day of a pay period")]),
-    ("Time", [("rounding_minutes", "Timer rounding (minutes)"), ("week_target_hours", "Weekly target hours"),
-              ("activities", "Activities (one per line)")]),
-    ("Tax and holidays", [("claims_tax_free_threshold", "Claiming the tax-free threshold from this job?"),
-                          ("public_holidays", "Public holidays (one per line)")]),
-    ("Timesheets", [("your_name", "Your name"), ("employee_id", "Employee or contractor ID"),
-                    ("approver_name", "Timesheet approver"), ("timesheet_due_day", "Timesheet due day"),
-                    ("timesheet_due", "Due details (shown on reminders)")]),
+    ("contract", "Contract and pay", "Agency, client, dates, rate and super", [
+        ("Contract", [("agency_name", "Agency (who pays you)"), ("client_name", "End client"),
+                      ("project_name", "Project or role"), ("contract_start", "Contract start"),
+                      ("contract_end", "Contract end")]),
+        ("Pay", [("hourly_rate", "Hourly rate (AUD)"), ("rate_includes_super", "Rate includes super?"),
+                 ("super_rate", "Super rate (%)"), ("pay_frequency", "Pay frequency"),
+                 ("pay_period_start", "First day of a pay period")])]),
+    ("timesheets", "Timesheets and time", "Approver, due day, timer and activities", [
+        ("Timesheets", [("your_name", "Your name"), ("employee_id", "Employee or contractor ID"),
+                        ("approver_name", "Timesheet approver"), ("timesheet_due_day", "Timesheet due day"),
+                        ("timesheet_due", "Due details (shown on reminders)")]),
+        ("Time", [("rounding_minutes", "Timer rounding (minutes)"), ("week_target_hours", "Weekly target hours"),
+                  ("activities", "Activities (one per line)")])]),
+    ("tax", "Tax and holidays", "Tax-free threshold and public holidays", [
+        ("", [("claims_tax_free_threshold", "Claiming the tax-free threshold from this job?"),
+              ("public_holidays", "Public holidays (one per line)")])]),
 ]
 TEXTAREAS = {"activities", "public_holidays"}
 SELECTS = {"pay_frequency": [("weekly", "Weekly"), ("fortnightly", "Fortnightly"), ("monthly", "Monthly")],
@@ -1250,13 +1253,13 @@ def starter_import_route():
             data = json.load(upload.stream)
         except (ValueError, UnicodeDecodeError):
             flash("That file isn't valid starter JSON.", "error")
-            return redirect(url_for("settings_page"))
+            return redirect(url_for("settings_page") + "#starter")
     try:
         counts = import_starter(db(), overwrite_settings=False, data=data,
                                 update_notes=bool(request.form.get("update_notes")))
     except (ValueError, KeyError, TypeError):
         flash("That file isn't in the starter format.", "error")
-        return redirect(url_for("settings_page"))
+        return redirect(url_for("settings_page") + "#starter")
     g.pop("settings", None)
     if counts is None:
         flash("Choose a starter file to import.", "error")
@@ -1267,16 +1270,18 @@ def starter_import_route():
         if counts["updated"]:
             msg += f" Updated {counts['updated']} existing item{'s' if counts['updated'] != 1 else ''}."
         flash(msg)
-    return redirect(url_for("settings_page"))
+    return redirect(url_for("settings_page") + "#starter")
 
 
 @app.route("/settings", methods=["GET", "POST"])
 @login_required
 def settings_page():
     if request.method == "POST":
-        for _group, fields in SETTINGS_GROUPS:
-            for key, _label in fields:
-                if key in request.form:
+        for *_head, subgroups in SETTINGS_GROUPS:
+            for _sub, fields in subgroups:
+                for key, _label in fields:
+                    if key not in request.form:
+                        continue
                     set_setting(key, request.form.get(key, "").strip())
         db().commit()
         flash("Settings saved.")
@@ -1285,7 +1290,7 @@ def settings_page():
     return render_template("settings.html", groups=SETTINGS_GROUPS, textareas=TEXTAREAS, selects=SELECTS,
                            ics_masked=mask_url(s_.get("ics_url", "")), ics_last_sync=s_.get("ics_last_sync", ""),
                            ics_last_status=s_.get("ics_last_status", ""), ics_last_ok=s_.get("ics_last_ok") == "1",
-                           starter_in_data=os.path.exists(STARTER_PATH))
+                           starter_in_data=os.path.exists(STARTER_PATH), api_enabled=bool(API_TOKEN))
 
 
 @app.route("/backup.zip")

@@ -705,3 +705,30 @@ input, select, textarea { border-radius: 10px; background: var(--surface); borde
 .link-event-form .select-sm { flex: 1 1 auto; min-width: 0; }
 .link-event-form .btn { width: auto; flex: 0 0 auto; }
 @media (min-width: 720px) { .link-event-form label { width: auto; } .link-event-form .select-sm { flex: 0 1 auto; } }
+
+/* Settings accordions */
+.acc-list { display: grid; gap: var(--space-3); }
+.acc.card { padding: 0; }
+.acc > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4) var(--space-5); border-radius: var(--radius-lg); }
+.acc > summary::-webkit-details-marker { display: none; }
+.acc > summary:hover .acc-title { color: var(--accent); }
+.acc-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
+.acc-title { font-family: var(--display); font-size: 18px; font-weight: 600; letter-spacing: -.01em; color: var(--text); }
+.acc-desc { font-size: 13px; color: var(--text-3); }
+.acc-status { font-size: 12px; font-weight: 550; padding: 2px 10px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); white-space: nowrap; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+.acc-chevron { flex: 0 0 auto; color: var(--text-3); transition: transform .18s ease; }
+.acc[open] > summary .acc-chevron { transform: rotate(180deg); }
+.acc[open] > summary { border-bottom: 1px solid var(--border); border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+.acc-body { padding: var(--space-4) var(--space-5) var(--space-5); }
+.stack > .acc-sub:not(:first-child) { margin-top: var(--space-5); }
+.acc-sub { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--text-3); margin: var(--space-2) 0 var(--space-1); }
+.acc-sub:first-child { margin-top: 0; }
+.acc-actions { display: flex; justify-content: flex-end; }
+@media (max-width: 719px) {
+  .acc > summary { padding: var(--space-3) var(--space-4); }
+  .acc-body { padding: var(--space-3) var(--space-4) var(--space-4); }
+  .acc-status { display: none; }
+  .head-actions > .btn[data-acc-toggle] { flex: 0 0 auto; }
+  .acc-actions .btn { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { .acc-chevron { transition: none; } }

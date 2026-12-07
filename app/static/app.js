@@ -202,3 +202,25 @@
     });
   });
 })();
+
+// Settings accordions: remember which are open, open the one in the URL hash, expand/collapse all.
+(function () {
+  const accs = Array.from(document.querySelectorAll("details[data-acc]"));
+  if (!accs.length) return;
+  const KEY = "hub-settings-open";
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { saved = null; }
+  const hash = location.hash.slice(1);
+  accs.forEach((d, i) => {
+    d.open = hash ? d.id === hash : (saved ? saved.includes(d.id) : i === 0);
+  });
+  if (hash) { const t = document.getElementById(hash); if (t) t.scrollIntoView({ block: "start" }); }
+  const toggle = document.querySelector("[data-acc-toggle]");
+  const sync = () => {
+    try { localStorage.setItem(KEY, JSON.stringify(accs.filter(d => d.open).map(d => d.id))); } catch (e) {}
+    if (toggle) toggle.textContent = accs.every(d => d.open) ? "Collapse all" : "Expand all";
+  };
+  accs.forEach(d => d.addEventListener("toggle", sync));
+  if (toggle) toggle.addEventListener("click", () => { const open = !accs.every(d => d.open); accs.forEach(d => { d.open = open; }); sync(); });
+  sync();
+})();
