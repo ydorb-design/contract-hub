@@ -1161,6 +1161,9 @@ def import_starter(conn, overwrite_settings, data=None, update_notes=False):
         counts["notes"] += 1
     for c in data.get("contacts", []):
         if conn.execute("SELECT 1 FROM contacts WHERE name=?", (c["name"],)).fetchone():
+            if update_notes and c.get("notes"):
+                conn.execute("UPDATE contacts SET notes=? WHERE name=?", (c["notes"], c["name"]))
+                counts["updated"] += 1
             continue
         conn.execute("INSERT INTO contacts(name, role, company, email, phone, notes, created_at) VALUES (?,?,?,?,?,?,?)",
                      (c["name"], c.get("role", ""), c.get("company", ""), c.get("email", ""), c.get("phone", ""),
@@ -1174,6 +1177,9 @@ def import_starter(conn, overwrite_settings, data=None, update_notes=False):
         counts["links"] += 1
     for t in data.get("tasks", []):
         if conn.execute("SELECT 1 FROM tasks WHERE title=?", (t["title"],)).fetchone():
+            if update_notes and t.get("notes"):
+                conn.execute("UPDATE tasks SET notes=? WHERE title=?", (t["notes"], t["title"]))
+                counts["updated"] += 1
             continue
         conn.execute("INSERT INTO tasks(title, status, priority, due_date, notes, created_at) VALUES (?,?,?,?,?,?)",
                      (t["title"], t.get("status", "todo"), t.get("priority", "normal"), t.get("due_date", ""),
@@ -1208,7 +1214,7 @@ def starter_import_route():
     else:
         msg = "Imported {notes} notes, {contacts} contacts, {links} links and {tasks} tasks.".format(**counts)
         if counts["updated"]:
-            msg += f" Updated {counts['updated']} existing note{'s' if counts['updated'] != 1 else ''}."
+            msg += f" Updated {counts['updated']} existing item{'s' if counts['updated'] != 1 else ''}."
         flash(msg)
     return redirect(url_for("settings_page"))
 

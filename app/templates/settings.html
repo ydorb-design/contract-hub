@@ -38,7 +38,7 @@
     <div class="field grow"><label for="starter-file">Starter file (.json)</label>
       <input id="starter-file" type="file" name="starter" accept=".json,application/json"></div>
     <button class="btn">Import</button>
-    <label class="check-label small import-update"><input type="checkbox" name="update_notes"> Also update notes with the same title (replaces their content)</label>
+    <label class="check-label small import-update"><input type="checkbox" name="update_notes"> Also update existing items with the same name (replaces note text; task status and dates are kept)</label>
   </form>
   {% if starter_in_data %}<p class="hint" style="margin-top: 8px">A starter.json is also in the data folder. Import with no file chosen to use it.</p>{% endif %}
 </section>
