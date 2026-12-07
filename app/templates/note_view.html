@@ -8,6 +8,16 @@
     {% if event %}<p class="small"><a href="{{ url_for('meeting_view', eid=event.id) }}">From your calendar: {{ event.start | day_label }}{% if not event.all_day %}, {{ event.start | clock }} to {{ event.end | clock }}{% endif %}</a></p>{% endif %}
     <p class="muted">{{ n.note_date | au_date(true) }}{% if attendees %} · {% for name, url in attendees -%}{% if url %}<a class="wikilink wikilink-contact" href="{{ url }}">{{ name }}</a>{% else %}{{ name }}{% endif %}{{ ', ' if not loop.last }}{%- endfor %}{% endif %}
       {% for t in (n.tags or '').split(',') if t.strip() %}<span class="pill">{{ t.strip() }}</span>{% endfor %}</p>
+    {% if not event and event_options %}
+    <form method="post" class="form-inline link-event-form" action="" data-link-event>
+      <label class="small muted" for="link-event">Link to a meeting that day</label>
+      <select id="link-event" class="select-sm" onchange="this.form.action='/calendar/' + this.value + '/link'">
+        <option value="">Choose a meeting</option>
+        {% for o in event_options %}<option value="{{ o.id }}">{{ o.start | clock }} {{ o.title }}</option>{% endfor %}</select>
+      <input type="hidden" name="note_id" value="{{ n.id }}">
+      <button class="btn btn-sm">Link</button>
+    </form>
+    {% endif %}
   </div>
   <div class="head-actions">
     {% if '- [ ] ' in (n.body or '') %}

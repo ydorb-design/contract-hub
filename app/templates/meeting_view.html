@@ -23,10 +23,19 @@
   <div class="stack">
     <section class="card">
       {% if note %}
-      <div class="card-head"><h2>Meeting notes</h2><a href="{{ url_for('note_edit', nid=note.id) }}">Edit</a></div>
+      <div class="card-head"><h2><a href="{{ url_for('note_view', nid=note.id) }}">{{ note.title }}</a></h2>
+        <span class="head-actions"><a href="{{ url_for('note_edit', nid=note.id) }}">Edit</a>
+        <form method="post" action="{{ url_for('meeting_link', eid=e.id) }}"><input type="hidden" name="action" value="unlink"><button class="btn-link small">Unlink</button></form></span></div>
       <div class="prose">{{ note.body | markdown if note.body else '' }}</div>
       {% else %}
       <p class="empty">No notes yet. Create meeting notes to capture the agenda, decisions and actions.</p>
+      {% if candidates %}
+      <form method="post" action="{{ url_for('meeting_link', eid=e.id) }}" class="form-inline link-note-form">
+        <div class="field grow"><label for="link-note">Or link notes you've already written</label>
+          <select id="link-note" name="note_id">{% for c in candidates %}<option value="{{ c.id }}">{{ c.title }}{% if c.note_date %} · {{ c.note_date | au_date }}{% endif %}</option>{% endfor %}</select></div>
+        <button class="btn">Link</button>
+      </form>
+      {% endif %}
       {% endif %}
       <p class="hint" style="margin-top: 12px">Link to this meeting from anywhere with <code>[[{{ e.label or e.title }}]]</code></p>
     </section>

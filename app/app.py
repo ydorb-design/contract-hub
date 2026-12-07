@@ -851,7 +851,12 @@ def note_view(nid):
             hit = link_targets().get(name.strip().lower())
             attendees.append((name.strip(), target_url(hit[0], hit[1]) if hit and hit[0] == "contact" else None))
     event = db().execute("SELECT * FROM events WHERE note_id=? ORDER BY start LIMIT 1", (nid,)).fetchone()
+    event_options = []
+    if not event and row["note_date"]:
+        event_options = db().execute("SELECT * FROM events WHERE cancelled=0 AND note_id IS NULL AND substr(start,1,10)=? "
+                                     "ORDER BY start", (row["note_date"],)).fetchall()
     return render_template("note_view.html", n=row, kinds=NOTE_KINDS, attendees=attendees, event=event,
+                           event_options=event_options,
                            mentions=backlinks(row["title"], exclude=("note", nid)))
 
 
@@ -1178,7 +1183,7 @@ def import_starter(conn, overwrite_settings, data=None, update_notes=False):
     if not isinstance(data, dict):
         raise ValueError("Starter file must be a JSON object")
     stamp = now().isoformat()
-    counts = {"notes": 0, "contacts": 0, "links": 0, "tasks": 0, "updated": 0}
+    counts = {"notes": 0, "contacts": 0, "links": 0, "tasks": 0, "updated": 0, "matched": 0}
     for k, v in data.get("settings", {}).items():
         cur = conn.execute("SELECT value FROM settings WHERE key=?", (k,)).fetchone()
         if overwrite_settings or cur is None or cur[0] in ("", DEFAULT_SETTINGS.get(k)):
@@ -1195,6 +1200,14 @@ def import_starter(conn, overwrite_settings, data=None, update_notes=False):
                      (n.get("kind", "doc"), n["title"], n.get("note_date", today().isoformat()), n.get("attendees", ""),
                       n.get("tags", ""), n.get("body", ""), 1 if n.get("pinned") else 0, stamp, stamp))
         counts["notes"] += 1
+    for n in data.get("notes", []):
+        m = n.get("calendar_match")
+        if not isinstance(m, dict) or not m.get("date"):
+            continue
+        row = conn.execute("SELECT id FROM notes WHERE title=?", (n["title"],)).fetchone()
+        if row and not conn.execute("SELECT 1 FROM events WHERE note_id=?", (row[0],)).fetchone():
+            if match_note_to_event(conn, row[0], m["date"], m.get("time")):
+                counts["matched"] += 1
     for c in data.get("contacts", []):
         if conn.execute("SELECT 1 FROM contacts WHERE name=?", (c["name"],)).fetchone():
             if update_notes and c.get("notes"):
@@ -1249,6 +1262,8 @@ def starter_import_route():
         flash("Choose a starter file to import.", "error")
     else:
         msg = "Imported {notes} notes, {contacts} contacts, {links} links and {tasks} tasks.".format(**counts)
+        if counts["matched"]:
+            msg += f" Linked {counts['matched']} note{'s' if counts['matched'] != 1 else ''} to calendar meetings."
         if counts["updated"]:
             msg += f" Updated {counts['updated']} existing item{'s' if counts['updated'] != 1 else ''}."
         flash(msg)
@@ -1355,7 +1370,11 @@ def meeting_view(eid):
     if e["uid"]:
         series = db().execute("SELECT * FROM events WHERE uid=? AND id != ? AND cancelled=0 ORDER BY start",
                               (e["uid"], eid)).fetchall()
-    return render_template("meeting_view.html", e=e, note=note, series=series,
+    candidates = db().execute(
+        "SELECT id, title, note_date, kind FROM notes WHERE id NOT IN (SELECT note_id FROM events WHERE note_id IS NOT NULL) "
+        "ORDER BY CASE WHEN note_date=? THEN 0 ELSE 1 END, CASE kind WHEN 'meeting' THEN 0 ELSE 1 END, note_date DESC LIMIT 60",
+        (e["start"][:10],)).fetchall()
+    return render_template("meeting_view.html", e=e, note=note, series=series, candidates=candidates,
                            mentions=backlinks(e["label"] or e["title"], exclude=None))
 
 
@@ -1380,6 +1399,46 @@ def meeting_notes(eid):
     db().execute("UPDATE events SET note_id=? WHERE id=?", (nid, eid))
     db().commit()
     return redirect(url_for("note_edit", nid=nid))
+
+
+def match_note_to_event(conn, note_id, when_date, when_time=None, window_minutes=90):
+    """Link a note to the calendar meeting nearest a date and time. Returns the event id or None."""
+    rows = conn.execute("SELECT id, start, note_id FROM events WHERE cancelled=0 AND all_day=0 AND substr(start,1,10)=? "
+                        "AND (note_id IS NULL OR note_id=?)", (when_date, note_id)).fetchall()
+    if not rows:
+        return None
+    if when_time:
+        target = datetime.fromisoformat(f"{when_date}T{when_time}")
+        best = min(rows, key=lambda r: abs((datetime.fromisoformat(r[1]) - target).total_seconds()))
+        if abs((datetime.fromisoformat(best[1]) - target).total_seconds()) > window_minutes * 60:
+            return None
+    elif len(rows) == 1:
+        best = rows[0]
+    else:
+        return None
+    conn.execute("UPDATE events SET note_id=NULL WHERE note_id=?", (note_id,))
+    conn.execute("UPDATE events SET note_id=? WHERE id=?", (note_id, best[0]))
+    return best[0]
+
+
+@app.route("/calendar/<int:eid>/link", methods=["POST"])
+@login_required
+def meeting_link(eid):
+    db().execute("SELECT 1 FROM events WHERE id=?", (eid,)).fetchone() or abort(404)
+    nid = request.form.get("note_id", type=int)
+    if request.form.get("action") == "unlink":
+        db().execute("UPDATE events SET note_id=NULL WHERE id=?", (eid,))
+        db().commit()
+        flash("Notes unlinked from this meeting.")
+        return redirect(request.referrer or url_for("meeting_view", eid=eid))
+    if not nid or not db().execute("SELECT 1 FROM notes WHERE id=?", (nid,)).fetchone():
+        flash("Choose a note to link.", "error")
+        return redirect(request.referrer or url_for("meeting_view", eid=eid))
+    db().execute("UPDATE events SET note_id=NULL WHERE note_id=?", (nid,))
+    db().execute("UPDATE events SET note_id=? WHERE id=?", (nid, eid))
+    db().commit()
+    flash("Linked.")
+    return redirect(request.referrer or url_for("meeting_view", eid=eid))
 
 
 @app.route("/calendar/sync", methods=["POST"])
