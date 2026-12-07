@@ -17,5 +17,6 @@ services:
       - AGENCY_NAME=${AGENCY_NAME:-NRI/Pragma}
       - CLIENT_NAME=${CLIENT_NAME:-Client TBC}
       - MAX_UPLOAD_MB=${MAX_UPLOAD_MB:-200}
+      - API_TOKEN=${API_TOKEN:-}
     volumes:
       - ${HUB_DATA:-/mnt/user/appdata/contract-hub}:/data

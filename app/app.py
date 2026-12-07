@@ -4,6 +4,7 @@ Notes, meeting notes, contacts, links, files, tasks, timesheet and pay (PAYG).
 Single user, SQLite, no build step.
 """
 import csv
+import hmac
 import io
 import json
 import os
@@ -40,6 +41,17 @@ app.config.update(
     PERMANENT_SESSION_LIFETIME=timedelta(days=30),
 )
 
+# Tasmanian statewide public holidays (Service Tasmania list). Edit in Settings to suit your area.
+TAS_HOLIDAYS = "\n".join([
+    "2026-01-01 New Year's Day", "2026-01-26 Australia Day", "2026-03-09 Eight Hours Day",
+    "2026-04-03 Good Friday", "2026-04-06 Easter Monday", "2026-04-07 Easter Tuesday",
+    "2026-06-08 King's Birthday", "2026-12-25 Christmas Day", "2026-12-28 Boxing Day",
+    "2027-01-01 New Year's Day", "2027-01-26 Australia Day", "2027-03-08 Eight Hours Day",
+    "2027-03-26 Good Friday", "2027-03-29 Easter Monday", "2027-03-30 Easter Tuesday",
+    "2027-06-14 King's Birthday", "2027-12-27 Christmas Day", "2027-12-28 Boxing Day",
+])
+API_TOKEN = os.environ.get("API_TOKEN", "").strip()
+
 DEFAULT_SETTINGS = {
     "agency_name": os.environ.get("AGENCY_NAME", "NRI/Pragma"),
     "client_name": os.environ.get("CLIENT_NAME", "Client TBC"),
@@ -63,6 +75,8 @@ DEFAULT_SETTINGS = {
     "timer_start": "",
     "timer_activity": "",
     "timer_description": "",
+    "claims_tax_free_threshold": "1",
+    "public_holidays": TAS_HOLIDAYS,
 }
 
 SCHEMA = """
@@ -1115,13 +1129,16 @@ SETTINGS_GROUPS = [
              ("pay_period_start", "First day of a pay period")]),
     ("Time", [("rounding_minutes", "Timer rounding (minutes)"), ("week_target_hours", "Weekly target hours"),
               ("activities", "Activities (one per line)")]),
+    ("Tax and holidays", [("claims_tax_free_threshold", "Claiming the tax-free threshold from this job?"),
+                          ("public_holidays", "Public holidays (one per line)")]),
     ("Timesheets", [("your_name", "Your name"), ("employee_id", "Employee or contractor ID"),
                     ("approver_name", "Timesheet approver"), ("timesheet_due_day", "Timesheet due day"),
                     ("timesheet_due", "Due details (shown on reminders)")]),
 ]
-TEXTAREAS = {"activities"}
+TEXTAREAS = {"activities", "public_holidays"}
 SELECTS = {"pay_frequency": [("weekly", "Weekly"), ("fortnightly", "Fortnightly"), ("monthly", "Monthly")],
            "timesheet_due_day": [("fri", "Friday of the same week"), ("mon", "Monday after the week")],
+           "claims_tax_free_threshold": [("1", "Yes (most people with one job)"), ("0", "No (e.g. you have another main job)")],
            "rate_includes_super": [("0", "No, super is paid on top"), ("1", "Yes, super comes out of the rate")]}
 
 
@@ -1252,6 +1269,131 @@ def backup():
     buf.seek(0)
     return send_file(buf, mimetype="application/zip", as_attachment=True,
                      download_name=f"contract-hub-backup-{today().strftime('%Y%m%d')}.zip")
+
+
+# ---------------------------------------------------------------- income API (read-only)
+
+# ATO Schedule 1, statement of formulas, published June 2026 for payments from 1 July 2026.
+# Weekly coefficients (x less than, a, b). Withholding = a * x - b, rounded to the nearest dollar.
+PAYG_SCALE_2 = [(362, 0, 0), (538, .15, 54.3462), (673, .25, 108.2135), (721, .17, 54.3473),
+                (865, .179, 60.8377), (1282, .3227, 185.1935), (2596, .32, 181.7319),
+                (3653, .39, 363.4627), (None, .47, 655.7704)]   # tax-free threshold claimed
+PAYG_SCALE_1 = [(188, .15, .15), (371, .2084, 11.0185), (515, .179, .1066), (932, .3227, 74.1674),
+                (2246, .32, 71.6508), (3303, .39, 228.8816), (None, .47, 493.1893)]  # not claimed
+
+
+def payg_withholding(gross, frequency, tax_free_threshold=True):
+    """Estimated PAYG withheld from one pay, using the ATO weekly formula and its conversions."""
+    if gross <= 0:
+        return 0.0
+    weekly = {"weekly": gross, "fortnightly": gross / 2, "monthly": gross * 3 / 13}.get(frequency, gross / 2)
+    x = int(weekly) + 0.99  # ignore cents, add 99 cents
+    scale = PAYG_SCALE_2 if tax_free_threshold else PAYG_SCALE_1
+    for limit, a, b in scale:
+        if limit is None or x < limit:
+            w = max(0, round(a * x - b))
+            break
+    if frequency == "fortnightly":
+        return float(w * 2)
+    if frequency == "monthly":
+        return float(round(w * 13 / 3))
+    return float(w)
+
+
+def public_holidays():
+    out = {}
+    for line in settings().get("public_holidays", "").splitlines():
+        parts = line.strip().split(None, 1)
+        d = parse_date(parts[0]) if parts else None
+        if d:
+            out[d] = parts[1] if len(parts) > 1 else "Public holiday"
+    return out
+
+
+def period_income(start, end, holidays, t):
+    """Logged, projected and expected pay for one pay period."""
+    s_ = settings()
+    c_start = parse_date(s_.get("contract_start"))
+    c_end = parse_date(s_.get("contract_end"))
+    per_day = fnum(s_.get("week_target_hours")) / 5
+    logged = round(hours_between(start, end), 2)
+    logged_today = hours_between(t, t) if start <= t <= end else 0
+    working, remaining, hols = 0, 0, []
+    d = start
+    while d <= end:
+        in_contract = (not c_start or d >= c_start) and (not c_end or d <= c_end)
+        if d.weekday() < 5 and in_contract:
+            if d in holidays:
+                hols.append({"date": d.isoformat(), "name": holidays[d]})
+            else:
+                working += 1
+                if d > t or (d == t and not logged_today):
+                    remaining += 1
+        d += timedelta(days=1)
+    projected = round(logged + remaining * per_day, 2)
+    gross, sup = pay_split(projected)
+    freq = s_.get("pay_frequency", "fortnightly")
+    tax = payg_withholding(gross, freq, s_.get("claims_tax_free_threshold", "1") == "1")
+    slip = db().execute("SELECT * FROM payslips WHERE period_from=? ORDER BY pay_date DESC LIMIT 1",
+                        (start.isoformat(),)).fetchone()
+    status = "paid" if slip else ("upcoming" if start > t else "past" if end < t else "current")
+    out = {
+        "from": start.isoformat(), "to": end.isoformat(), "status": status,
+        "working_days": working, "public_holidays": hols,
+        "hours_logged": logged, "hours_projected": projected,
+        "expected_gross": gross, "expected_super": sup,
+        "estimated_tax": tax, "estimated_net": round(gross - tax, 2),
+        "payslip": None,
+    }
+    if slip:
+        out["payslip"] = {k: slip[k] for k in ("pay_date", "hours_paid", "gross", "tax", "net", "super")}
+    best = out["payslip"] or {}
+    out["final"] = {
+        "source": "payslip" if slip else "estimate",
+        "gross": best.get("gross", gross), "tax": best.get("tax", tax),
+        "net": best.get("net", round(gross - tax, 2)), "super": best.get("super", sup),
+    }
+    return out
+
+
+@app.route("/api/income")
+def api_income():
+    """Read-only income summary for other apps (e.g. a finance app). Needs API_TOKEN."""
+    if not API_TOKEN:
+        return {"error": "API disabled. Set API_TOKEN in the stack's ENV file."}, 404
+    auth = request.headers.get("Authorization", "")
+    given = auth[7:].strip() if auth.lower().startswith("bearer ") else request.args.get("token", "")
+    if not hmac.compare_digest(given.encode(), API_TOKEN.encode()):
+        return {"error": "Unauthorised"}, 401
+    s_ = settings()
+    t = today()
+    past = max(0, min(request.args.get("past", 1, type=int), 26))
+    ahead = max(1, min(request.args.get("periods", 6, type=int), 26))
+    c_start = parse_date(s_.get("contract_start"))
+    c_end = parse_date(s_.get("contract_end"))
+    holidays = public_holidays()
+    periods = []
+    for offset in range(-past, ahead):
+        start, end = pay_period(t, offset)
+        if (c_end and start > c_end) or (c_start and end < c_start):
+            continue
+        periods.append(period_income(start, end, holidays, t))
+    remaining = [p for p in periods if p["status"] in ("current", "upcoming")]
+    return {
+        "generated_at": now().isoformat(timespec="seconds"),
+        "currency": "AUD",
+        "rate": {"hourly": fnum(s_.get("hourly_rate")), "includes_super": s_.get("rate_includes_super") == "1",
+                 "super_rate": fnum(s_.get("super_rate"), 12) / 100},
+        "pay_frequency": s_.get("pay_frequency", "fortnightly"),
+        "contract": {"start": c_start.isoformat() if c_start else None, "end": c_end.isoformat() if c_end else None},
+        "week_target_hours": fnum(s_.get("week_target_hours")),
+        "estimates_note": ("Expected pay comes from hours and your rate. Tax is an estimate from the ATO Schedule 1 "
+                           "withholding formula (from 1 July 2026), not your actual tax. A payslip, when entered, overrides "
+                           "the estimate in 'final'."),
+        "claims_tax_free_threshold": s_.get("claims_tax_free_threshold", "1") == "1",
+        "periods": periods,
+        "totals_remaining": {k: round(sum(p["final"][k] for p in remaining), 2) for k in ("gross", "tax", "net", "super")},
+    }
 
 
 @app.route("/healthz")

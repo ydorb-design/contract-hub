@@ -19,3 +19,7 @@ AGENCY_NAME=NRI/Pragma
 CLIENT_NAME=Client TBC
 
 MAX_UPLOAD_MB=200
+
+# Optional: lets another app on your network read GET /api/income (e.g. Firenance).
+# 32+ random characters. Leave blank to keep the API switched off.
+API_TOKEN=

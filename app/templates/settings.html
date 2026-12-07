@@ -21,6 +21,8 @@
         {% if key == 'pay_period_start' %}<span class="hint">Any start date of a past pay period (check a payslip). Blank uses the contract start.</span>{% endif %}
         {% if key == 'super_rate' %}<span class="hint">12% is the Super Guarantee rate from 1 July 2025.</span>{% endif %}
         {% if key == 'hourly_rate' %}<span class="hint">For a day rate, divide by the hours in a day (e.g. $880 ÷ 8 = $110).</span>{% endif %}
+        {% if key == 'claims_tax_free_threshold' %}<span class="hint">Only used for the estimated tax in the income API. Payslips you enter always win.</span>{% endif %}
+        {% if key == 'public_holidays' %}<span class="hint">Date and name, e.g. 2026-12-25 Christmas Day. Excluded from projected hours (unpaid). Starts with Tasmania's statewide list. Add regional ones like Royal Hobart Regatta if they apply to you.</span>{% endif %}
         {% if key == 'timesheet_due' %}<span class="hint">Shown on reminders, e.g. "Monday 12pm".</span>{% endif %}</div>
       {% endif %}
       {% endfor %}
