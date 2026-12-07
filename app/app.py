@@ -16,6 +16,9 @@ from functools import wraps
 from zoneinfo import ZoneInfo
 
 import markdown as md
+import xml.etree.ElementTree as etree
+from markdown.extensions import Extension
+from markdown.inlinepatterns import InlineProcessor
 from flask import (Flask, Response, abort, flash, g, redirect, render_template,
                    request, send_file, send_from_directory, session, url_for)
 from markupsafe import Markup
@@ -257,9 +260,111 @@ def hm(value):
     return f"{total // 60}:{total % 60:02d}"
 
 
+# ---------------------------------------------------------------- [[wikilinks]]
+
+WIKILINK_RE = re.compile(r"\[\[([^\[\]\n]+?)\]\]")
+
+
+def split_wikilink(inner):
+    """'Target#Heading|Alias' -> (target, label)."""
+    target, _, alias = inner.partition("|")
+    target = target.split("#", 1)[0].strip()
+    return target, (alias.strip() or target)
+
+
+def link_targets():
+    """Every linkable item, keyed by lower-case title. Notes win over contacts, contacts over tasks."""
+    if "link_targets" not in g:
+        targets = {}
+        for r in db().execute("SELECT id, title FROM tasks"):
+            targets[r["title"].strip().lower()] = ("task", r["id"], r["title"])
+        for r in db().execute("SELECT id, name FROM contacts"):
+            targets[r["name"].strip().lower()] = ("contact", r["id"], r["name"])
+        for r in db().execute("SELECT id, title, kind FROM notes"):
+            targets[r["title"].strip().lower()] = ("note", r["id"], r["title"])
+        g.link_targets = targets
+    return g.link_targets
+
+
+def target_url(kind, tid):
+    if kind == "note":
+        return url_for("note_view", nid=tid)
+    if kind == "contact":
+        return url_for("contact_view", cid=tid)
+    return url_for("tasks", edit=tid) + "#form"
+
+
+class WikiLinkProcessor(InlineProcessor):
+    def handleMatch(self, m, data):
+        target, label = split_wikilink(m.group(1))
+        el = etree.Element("a")
+        el.text = label
+        hit = link_targets().get(target.lower()) if target else None
+        if hit:
+            el.set("href", target_url(hit[0], hit[1]))
+            el.set("class", f"wikilink wikilink-{hit[0]}")
+        else:
+            el.set("href", url_for("note_edit", title=target))
+            el.set("class", "wikilink wikilink-missing")
+            el.set("title", f"No note called \u201c{target}\u201d yet. Click to create it.")
+        return el, m.start(0), m.end(0)
+
+
+class WikiLinkExtension(Extension):
+    def extendMarkdown(self, mdi):
+        mdi.inlinePatterns.register(WikiLinkProcessor(WIKILINK_RE.pattern, mdi), "wikilink", 175)
+
+
+@app.template_filter("plain_links")
+def plain_links(text):
+    """Show [[Target|Alias]] as plain text (for previews)."""
+    return WIKILINK_RE.sub(lambda m: split_wikilink(m.group(1))[1], text or "")
+
+
+def backlinks(title, exclude=None):
+    """Items whose text links to `title`: list of dicts with kind, url, title, snippet."""
+    want = title.strip().lower()
+    out = []
+    sources = [("note", r["id"], r["title"], r["body"], NOTE_KINDS.get(r["kind"], "Note"))
+               for r in db().execute("SELECT id, title, body, kind FROM notes ORDER BY note_date DESC, id DESC")]
+    sources += [("task", r["id"], r["title"], r["notes"], "Task") for r in db().execute("SELECT id, title, notes FROM tasks")]
+    sources += [("contact", r["id"], r["name"], r["notes"], "Contact") for r in db().execute("SELECT id, name, notes FROM contacts")]
+    for kind, sid, stitle, text, label in sources:
+        if (kind, sid) == exclude or not text or "[[" not in text:
+            continue
+        for line in text.splitlines():
+            if any(split_wikilink(m.group(1))[0].lower() == want for m in WIKILINK_RE.finditer(line)):
+                if line.strip().startswith("|"):
+                    line = " · ".join(c.strip() for c in line.strip().strip("|").split("|") if c.strip())
+                snippet = plain_links(re.sub(r"^\s*(?:[-*+]\s+(?:\[[ xX]\]\s+)?|#+\s+|\d+\.\s+)", "", line)).strip()
+                out.append({"kind": kind, "url": target_url(kind, sid), "title": stitle, "label": label,
+                            "snippet": snippet[:180]})
+                break
+    return out
+
+
+def rename_links(old, new):
+    """Keep [[links]] working when something is renamed."""
+    old, new = old.strip(), new.strip()
+    if not old or not new or old == new:
+        return
+    pat = re.compile(r"\[\[" + re.escape(old) + r"(?=(?:#[^\]|]*)?(?:\|[^\]]*)?\]\])", re.I)
+    for table, col in (("notes", "body"), ("tasks", "notes"), ("contacts", "notes")):
+        for r in db().execute(f"SELECT id, {col} FROM {table} WHERE {col} LIKE ?", (f"%[[{old}%",)).fetchall():
+            db().execute(f"UPDATE {table} SET {col}=? WHERE id=?", (pat.sub("[[" + new, r[col]), r["id"]))
+
+
+@app.route("/api/link-targets")
+@login_required
+def api_link_targets():
+    labels = {"note": "Note", "contact": "Contact", "task": "Task"}
+    items = sorted(link_targets().values(), key=lambda t: ({"note": 0, "contact": 1, "task": 2}[t[0]], t[2].lower()))
+    return {"items": [{"title": t[2], "type": labels[t[0]]} for t in items]}
+
+
 @app.template_filter("markdown")
 def render_markdown(text):
-    html = md.markdown(text or "", extensions=["extra", "sane_lists", "nl2br"])
+    html = md.markdown(text or "", extensions=["extra", "sane_lists", "nl2br", WikiLinkExtension()])
     # Render GitHub-style checkboxes
     html = html.replace("<li>[ ] ", '<li class="check"><input type="checkbox" disabled> ')
     html = html.replace("<li>[x] ", '<li class="check"><input type="checkbox" checked disabled> ')
@@ -687,6 +792,7 @@ def note_edit(nid=None):
                 "attendees": f.get("attendees", "").strip(), "tags": f.get("tags", "").strip(),
                 "body": f.get("body", ""), "pinned": 1 if f.get("pinned") else 0, "t": now().isoformat()}
         if nid:
+            rename_links(row["title"], data["title"])
             db().execute("UPDATE notes SET kind=:kind, title=:title, note_date=:note_date, attendees=:attendees, "
                          "tags=:tags, body=:body, pinned=:pinned, updated_at=:t WHERE id=:id", {**data, "id": nid})
         else:
@@ -699,14 +805,21 @@ def note_edit(nid=None):
     template_body = ""
     if not row and kind == "meeting":
         template_body = "## Agenda\n\n- \n\n## Notes\n\n- \n\n## Decisions\n\n- \n\n## Actions\n\n- [ ] \n"
-    return render_template("note_edit.html", n=row, kind=kind, template_body=template_body, kinds=NOTE_KINDS)
+    return render_template("note_edit.html", n=row, kind=kind, template_body=template_body, kinds=NOTE_KINDS,
+                           new_title=request.args.get("title", "").strip())
 
 
 @app.route("/notes/<int:nid>")
 @login_required
 def note_view(nid):
     row = db().execute("SELECT * FROM notes WHERE id=?", (nid,)).fetchone() or abort(404)
-    return render_template("note_view.html", n=row, kinds=NOTE_KINDS)
+    attendees = []
+    for name in (row["attendees"] or "").split(","):
+        if name.strip():
+            hit = link_targets().get(name.strip().lower())
+            attendees.append((name.strip(), target_url(hit[0], hit[1]) if hit and hit[0] == "contact" else None))
+    return render_template("note_view.html", n=row, kinds=NOTE_KINDS, attendees=attendees,
+                           mentions=backlinks(row["title"], exclude=("note", nid)))
 
 
 @app.route("/notes/<int:nid>/delete", methods=["POST"])
@@ -781,6 +894,10 @@ def simple_save(kind):
         flash("Fill in the required fields.", "error")
         return redirect(url_for("simple_list", kind=kind))
     rid = request.form.get("id", type=int)
+    if rid and kind == "contacts":
+        prev = db().execute("SELECT name FROM contacts WHERE id=?", (rid,)).fetchone()
+        if prev:
+            rename_links(prev["name"], vals["name"])
     if rid:
         db().execute(f"UPDATE {cfg['table']} SET " + ", ".join(f"{c}=:{c}" for c in cols) + " WHERE id=:id",
                      {**vals, "id": rid})
@@ -799,6 +916,17 @@ def simple_delete(kind, rid):
     db().commit()
     flash("Deleted.")
     return redirect(url_for("simple_list", kind=kind))
+
+
+@app.route("/contacts/<int:cid>")
+@login_required
+def contact_view(cid):
+    c = db().execute("SELECT * FROM contacts WHERE id=?", (cid,)).fetchone() or abort(404)
+    meetings = [r for r in db().execute("SELECT id, title, note_date, attendees FROM notes WHERE attendees LIKE ? "
+                                        "ORDER BY note_date DESC", (f"%{c['name']}%",))
+                if c["name"].lower() in [a.strip().lower() for a in (r["attendees"] or "").split(",")]]
+    return render_template("contact_view.html", c=c, mentions=backlinks(c["name"], exclude=("contact", cid)),
+                           meetings=meetings)
 
 
 @app.route("/contacts.vcf")
@@ -894,7 +1022,9 @@ def tasks():
         cols["done"] = cols["done"][:10]
     edit_id = request.args.get("edit", type=int)
     edit = db().execute("SELECT * FROM tasks WHERE id=?", (edit_id,)).fetchone() if edit_id else None
-    return render_template("tasks.html", cols=cols, edit=edit, show_done=show_done, today=today().isoformat())
+    mentions = backlinks(edit["title"], exclude=("task", edit["id"])) if edit else []
+    return render_template("tasks.html", cols=cols, edit=edit, show_done=show_done, today=today().isoformat(),
+                           mentions=mentions)
 
 
 @app.route("/tasks/save", methods=["POST"])
@@ -910,6 +1040,9 @@ def task_save():
             "notes": f.get("notes", "").strip()}
     tid = f.get("id", type=int)
     if tid:
+        prev = db().execute("SELECT title FROM tasks WHERE id=?", (tid,)).fetchone()
+        if prev:
+            rename_links(prev["title"], title)
         db().execute("UPDATE tasks SET title=:title, priority=:priority, due_date=:due, notes=:notes WHERE id=:id",
                      {**data, "id": tid})
     else:
@@ -955,7 +1088,7 @@ def search():
                                  "ORDER BY note_date DESC LIMIT 25", [like] * 4)],
             "Tasks": [(url_for("tasks", edit=r["id"]), r["title"], r["status"])
                       for r in q("SELECT * FROM tasks WHERE title LIKE ? OR notes LIKE ? LIMIT 25", [like] * 2)],
-            "Contacts": [(url_for("simple_list", kind="contacts", edit=r["id"]), r["name"],
+            "Contacts": [(url_for("contact_view", cid=r["id"]), r["name"],
                           " · ".join(p for p in (r["role"], r["company"]) if p))
                          for r in q("SELECT * FROM contacts WHERE name LIKE ? OR role LIKE ? OR company LIKE ? "
                                     "OR email LIKE ? OR notes LIKE ? LIMIT 25", [like] * 5)],
@@ -999,7 +1132,7 @@ SELECTS = {"pay_frequency": [("weekly", "Weekly"), ("fortnightly", "Fortnightly"
 STARTER_PATH = os.path.join(DATA_DIR, "starter.json")
 
 
-def import_starter(conn, overwrite_settings, data=None):
+def import_starter(conn, overwrite_settings, data=None, update_notes=False):
     """Load starter content: settings, notes, contacts, links, tasks. Skips items that already exist."""
     if data is None:
         if not os.path.exists(STARTER_PATH):
@@ -1009,7 +1142,7 @@ def import_starter(conn, overwrite_settings, data=None):
     if not isinstance(data, dict):
         raise ValueError("Starter file must be a JSON object")
     stamp = now().isoformat()
-    counts = {"notes": 0, "contacts": 0, "links": 0, "tasks": 0}
+    counts = {"notes": 0, "contacts": 0, "links": 0, "tasks": 0, "updated": 0}
     for k, v in data.get("settings", {}).items():
         cur = conn.execute("SELECT value FROM settings WHERE key=?", (k,)).fetchone()
         if overwrite_settings or cur is None or cur[0] in ("", DEFAULT_SETTINGS.get(k)):
@@ -1017,6 +1150,9 @@ def import_starter(conn, overwrite_settings, data=None):
                          "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (k, str(v)))
     for n in data.get("notes", []):
         if conn.execute("SELECT 1 FROM notes WHERE title=?", (n["title"],)).fetchone():
+            if update_notes:
+                conn.execute("UPDATE notes SET body=?, updated_at=? WHERE title=?", (n.get("body", ""), stamp, n["title"]))
+                counts["updated"] += 1
             continue
         conn.execute("INSERT INTO notes(kind, title, note_date, attendees, tags, body, pinned, created_at, updated_at) "
                      "VALUES (?,?,?,?,?,?,?,?,?)",
@@ -1061,7 +1197,8 @@ def starter_import_route():
             flash("That file isn't valid starter JSON.", "error")
             return redirect(url_for("settings_page"))
     try:
-        counts = import_starter(db(), overwrite_settings=False, data=data)
+        counts = import_starter(db(), overwrite_settings=False, data=data,
+                                update_notes=bool(request.form.get("update_notes")))
     except (ValueError, KeyError, TypeError):
         flash("That file isn't in the starter format.", "error")
         return redirect(url_for("settings_page"))
@@ -1069,7 +1206,10 @@ def starter_import_route():
     if counts is None:
         flash("Choose a starter file to import.", "error")
     else:
-        flash("Imported {notes} notes, {contacts} contacts, {links} links and {tasks} tasks.".format(**counts))
+        msg = "Imported {notes} notes, {contacts} contacts, {links} links and {tasks} tasks.".format(**counts)
+        if counts["updated"]:
+            msg += f" Updated {counts['updated']} existing note{'s' if counts['updated'] != 1 else ''}."
+        flash(msg)
     return redirect(url_for("settings_page"))
 
 

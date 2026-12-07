@@ -1,0 +1,17 @@
+{# Backlinks panel. Expects `mentions` #}
+<section class="{{ 'mentions-inline' if inline else 'card' }} mentions" aria-labelledby="mentions-h">
+  <div class="card-head"><h2 id="mentions-h">Linked mentions <span class="count">{{ mentions | length }}</span></h2></div>
+  {% if mentions %}
+  <ul class="mention-list">
+    {% for m in mentions %}
+    <li>
+      <a class="mention-title" href="{{ m.url }}"><span class="type-dot type-{{ m.kind }}" aria-hidden="true"></span>{{ m.title }}</a>
+      <span class="muted small">{{ m.label }}</span>
+      {% if m.snippet %}<p class="small mention-snippet">{{ m.snippet }}</p>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted small">Nothing links here yet. Type <code>[[{{ mention_name }}]]</code> in a note, task or contact to link to it.</p>
+  {% endif %}
+</section>

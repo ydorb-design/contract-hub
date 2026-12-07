@@ -9,17 +9,17 @@
 <form method="post" class="card stack note-form">
   <div class="form-grid">
     <div class="field span-3"><label for="title">Title</label>
-      <input id="title" name="title" value="{{ n.title if n else '' }}" required autofocus
+      <input id="title" name="title" value="{{ n.title if n else new_title }}" required autofocus
         placeholder="{{ 'e.g. Sprint planning' if k == 'meeting' else 'Title' }}"></div>
     <div class="field"><label for="kind">Type</label>
       <select id="kind" name="kind">{% for key, label in kinds.items() %}<option value="{{ key }}" {% if key == k %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
     <div class="field"><label for="note_date">Date</label><input id="note_date" type="date" name="note_date" value="{{ n.note_date if n else today_iso }}"></div>
-    <div class="field span-2"><label for="attendees">Attendees</label><input id="attendees" name="attendees" value="{{ n.attendees if n else '' }}" placeholder="Names, comma separated"></div>
+    <div class="field span-2"><label for="attendees">Attendees</label><input id="attendees" name="attendees" value="{{ n.attendees if n else '' }}" placeholder="Names, comma separated" data-wikilinks="names"></div>
     <div class="field span-2"><label for="tags">Tags</label><input id="tags" name="tags" value="{{ n.tags if n else '' }}" placeholder="e.g. onboarding, research"></div>
   </div>
   <div class="field">
-    <div class="label-row"><label for="body">Content</label><span class="muted small">Markdown: <code>## Heading</code>, <code>- list</code>, <code>- [ ] action</code>, <code>**bold**</code>, <code>[link](https://…)</code></span></div>
-    <textarea id="body" name="body" rows="22" class="mono">{{ n.body if n else template_body }}</textarea>
+    <div class="label-row"><label for="body">Content</label><span class="muted small">Markdown: <code>## Heading</code>, <code>- list</code>, <code>- [ ] action</code>, <code>**bold**</code>, <code>[[Link to a note or person]]</code></span></div>
+    <textarea id="body" name="body" rows="22" class="mono" data-wikilinks>{{ n.body if n else template_body }}</textarea>
   </div>
   <div class="form-foot">
     <label class="check-label"><input type="checkbox" name="pinned" {% if n and n.pinned %}checked{% endif %}> Pin to top</label>

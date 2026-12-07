@@ -5,7 +5,7 @@
   <div>
     <p class="eyebrow"><a href="{{ url_for('notes', kind=n.kind) }}">{{ kinds[n.kind] }}</a></p>
     <h1>{{ n.title }}</h1>
-    <p class="muted">{{ n.note_date | au_date(true) }}{% if n.attendees %} · {{ n.attendees }}{% endif %}
+    <p class="muted">{{ n.note_date | au_date(true) }}{% if attendees %} · {% for name, url in attendees -%}{% if url %}<a class="wikilink wikilink-contact" href="{{ url }}">{{ name }}</a>{% else %}{{ name }}{% endif %}{{ ', ' if not loop.last }}{%- endfor %}{% endif %}
       {% for t in (n.tags or '').split(',') if t.strip() %}<span class="pill">{{ t.strip() }}</span>{% endfor %}</p>
   </div>
   <div class="head-actions">
@@ -15,10 +15,13 @@
     <a class="btn btn-primary" href="{{ url_for('note_edit', nid=n.id) }}">Edit</a>
   </div>
 </header>
+<div class="detail-grid">
 <article class="card prose">
   {{ n.body | markdown if n.body else '' }}
   {% if not n.body %}<p class="empty">Empty. <a href="{{ url_for('note_edit', nid=n.id) }}">Add content</a></p>{% endif %}
 </article>
+{% with mention_name = n.title %}{% include "_mentions.html" %}{% endwith %}
+</div>
 <form method="post" action="{{ url_for('note_delete', nid=n.id) }}" data-confirm="Delete “{{ n.title }}”?">
   <button class="btn btn-danger">Delete</button>
 </form>

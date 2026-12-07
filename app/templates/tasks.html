@@ -12,7 +12,7 @@
   <div class="row-meta">
     {% if t.priority == 'high' %}<span class="pill pill-red">High</span>{% elif t.priority == 'low' %}<span class="pill">Low</span>{% endif %}
     {% if t.due_date %}<span class="{% if t.status != 'done' and t.due_date < today %}overdue{% endif %}">Due {{ t.due_date | au_date }}</span>{% endif %}
-    {% if t.notes %}<span class="muted">{{ t.notes | truncate(60) }}</span>{% endif %}
+    {% if t.notes %}<span class="muted">{{ t.notes | plain_links | truncate(60) }}</span>{% endif %}
   </div>
   {% if t.status != 'done' %}
   <form method="post" action="{{ url_for('task_status', tid=t.id) }}" class="task-move">
@@ -48,12 +48,13 @@
         <div class="field"><label for="t-pri">Priority</label>
           <select id="t-pri" name="priority">{% for p in ['high', 'normal', 'low'] %}<option value="{{ p }}" {% if (edit.priority if edit else 'normal') == p %}selected{% endif %}>{{ p | capitalize }}</option>{% endfor %}</select></div>
       </div>
-      <div class="field"><label for="t-notes">Notes <span class="muted">(optional)</span></label><textarea id="t-notes" name="notes" rows="3">{{ edit.notes if edit else '' }}</textarea></div>
+      <div class="field"><label for="t-notes">Notes <span class="muted">(optional, <code>[[</code> to link)</span></label><textarea id="t-notes" name="notes" rows="3" data-wikilinks>{{ edit.notes if edit else '' }}</textarea></div>
       <button class="btn btn-primary btn-block">{{ 'Save' if edit else 'Add task' }}</button>
     </form>
     {% if edit %}
     <form method="post" action="{{ url_for('task_delete', tid=edit.id) }}" data-confirm="Delete this task?"><button class="btn-link danger">Delete task</button></form>
     {% endif %}
+    {% if edit %}{% with mention_name = edit.title, inline = true %}{% include "_mentions.html" %}{% endwith %}{% endif %}
   </section>
 </div>
 {% endblock %}

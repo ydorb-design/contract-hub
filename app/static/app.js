@@ -88,3 +88,117 @@
     setTimeout(function () { t.style.transition = 'opacity .4s'; t.style.opacity = '0'; setTimeout(function () { t.remove(); }, 400); }, 5000);
   });
 })();
+
+// [[ autocomplete for notes, tasks and contacts
+(function () {
+  var fields = document.querySelectorAll('[data-wikilinks]');
+  if (!fields.length) return;
+  var items = null, loading = null;
+  var load = function () {
+    if (items) return Promise.resolve(items);
+    if (!loading) loading = fetch('/api/link-targets', { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); }).then(function (d) { items = d.items || []; return items; })
+      .catch(function () { items = []; return items; });
+    return loading;
+  };
+  var esc = function (s) { return s.replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+
+  // Caret position inside a textarea, via a mirror element
+  var caretXY = function (el, pos) {
+    var cs = getComputedStyle(el), div = document.createElement('div');
+    ['font', 'fontSize', 'fontFamily', 'lineHeight', 'letterSpacing', 'padding', 'border', 'boxSizing', 'whiteSpace', 'wordWrap', 'width', 'tabSize']
+      .forEach(function (k) { div.style[k] = cs[k]; });
+    div.style.position = 'absolute'; div.style.visibility = 'hidden'; div.style.whiteSpace = 'pre-wrap'; div.style.overflowWrap = 'break-word';
+    div.textContent = el.value.slice(0, pos);
+    var span = document.createElement('span'); span.textContent = '​'; div.appendChild(span);
+    document.body.appendChild(div);
+    var x = span.offsetLeft, y = span.offsetTop + span.offsetHeight;
+    document.body.removeChild(div);
+    return { x: x, y: y - el.scrollTop };
+  };
+
+  fields.forEach(function (el) {
+    var namesMode = el.dataset.wikilinks === 'names';
+    var wrap = document.createElement('div'); wrap.className = 'wl-wrap';
+    el.parentNode.insertBefore(wrap, el); wrap.appendChild(el);
+    var menu = document.createElement('ul'); menu.className = 'wl-menu'; menu.hidden = true;
+    menu.setAttribute('role', 'listbox'); menu.id = (el.id || 'f') + '-wl';
+    wrap.appendChild(menu);
+    el.setAttribute('aria-autocomplete', 'list'); el.setAttribute('aria-controls', menu.id);
+    var state = null, active = 0, shown = [];
+
+    var close = function () { menu.hidden = true; state = null; el.removeAttribute('aria-activedescendant'); };
+    var context = function () {
+      var pos = el.selectionStart, before = el.value.slice(0, pos);
+      if (namesMode) {
+        var start = before.lastIndexOf(',') + 1;
+        while (before[start] === ' ') start++;
+        var q = before.slice(start);
+        return q.length ? { start: start, query: q, names: true } : null;
+      }
+      var open = before.lastIndexOf('[[');
+      if (open < 0) return null;
+      var q2 = before.slice(open + 2);
+      if (/[\]\n]/.test(q2) || q2.indexOf('[[') >= 0) return null;
+      return { start: open, query: q2 };
+    };
+    var render = function (list) {
+      var q = state.query.toLowerCase(), pool = namesMode ? list.filter(function (i) { return i.type === 'Contact'; }) : list;
+      var starts = [], contains = [];
+      pool.forEach(function (i) {
+        var t = i.title.toLowerCase(), at = t.indexOf(q);
+        if (at === 0) starts.push(i); else if (at > 0) contains.push(i);
+      });
+      shown = starts.concat(contains).slice(0, 8);
+      var exact = pool.some(function (i) { return i.title.toLowerCase() === q; });
+      if (!namesMode && q.trim() && !exact) shown.push({ title: state.query.trim(), type: 'New note', isNew: true });
+      if (!shown.length) return close();
+      active = Math.min(active, shown.length - 1);
+      menu.innerHTML = shown.map(function (i, n) {
+        var t = esc(i.title), at = i.title.toLowerCase().indexOf(q);
+        if (!i.isNew && q && at >= 0) t = esc(i.title.slice(0, at)) + '<mark>' + esc(i.title.slice(at, at + q.length)) + '</mark>' + esc(i.title.slice(at + q.length));
+        return '<li role="option" id="' + menu.id + '-' + n + '" data-i="' + n + '" aria-selected="' + (n === active) + '"' + (i.isNew ? ' class="wl-new"' : '') + '>'
+          + '<span class="wl-title">' + (i.isNew ? 'Link to new note “' + t + '”' : t) + '</span><span class="wl-type">' + i.type + '</span></li>';
+      }).join('');
+      el.setAttribute('aria-activedescendant', menu.id + '-' + active);
+      var xy = el.tagName === 'TEXTAREA' ? caretXY(el, state.start) : { x: 0, y: el.offsetHeight };
+      menu.hidden = false;
+      var maxX = el.offsetWidth - menu.offsetWidth;
+      menu.style.left = Math.max(0, Math.min(xy.x, maxX)) + 'px';
+      menu.style.top = (Math.min(xy.y, el.offsetHeight) + 4) + 'px';
+    };
+    var update = function () {
+      var ctx = context();
+      if (!ctx) return close();
+      if (!state || state.start !== ctx.start) active = 0;
+      state = ctx;
+      load().then(function (list) { if (state) render(list); });
+    };
+    var pick = function (n) {
+      var item = shown[n]; if (!item || !state) return;
+      var v = el.value, pos = el.selectionStart, after = v.slice(pos), insert, caret;
+      if (namesMode) {
+        insert = item.title; caret = state.start + insert.length;
+        el.value = v.slice(0, state.start) + insert + after.replace(/^[^,]*/, '');
+      } else {
+        var close2 = after.match(/^[^\]\n]*\]\]/);
+        insert = '[[' + item.title + ']]'; caret = state.start + insert.length;
+        el.value = v.slice(0, state.start) + insert + (close2 ? after.slice(close2[0].length) : after);
+      }
+      el.setSelectionRange(caret, caret); el.focus(); close();
+    };
+    el.addEventListener('input', update);
+    el.addEventListener('click', update);
+    el.addEventListener('keydown', function (e) {
+      if (menu.hidden) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault(); active = (active + (e.key === 'ArrowDown' ? 1 : -1) + shown.length) % shown.length; load().then(render);
+      } else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pick(active); }
+      else if (e.key === 'Escape') { e.preventDefault(); close(); }
+    });
+    el.addEventListener('blur', function () { setTimeout(close, 150); });
+    menu.addEventListener('mousedown', function (e) {
+      var li = e.target.closest('li'); if (li) { e.preventDefault(); pick(+li.dataset.i); }
+    });
+  });
+})();

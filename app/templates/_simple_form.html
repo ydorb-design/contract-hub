@@ -8,7 +8,7 @@
     <div class="field">
       <label for="f-{{ name }}">{{ label }}{% if not required %} <span class="muted">(optional)</span>{% endif %}</label>
       {% if type == 'textarea' %}
-      <textarea id="f-{{ name }}" name="{{ name }}" rows="3">{{ edit[name] if edit else '' }}</textarea>
+      <textarea id="f-{{ name }}" name="{{ name }}" rows="3" {% if kind == 'contacts' %}data-wikilinks{% endif %}>{{ edit[name] if edit else '' }}</textarea>
       {% else %}
       <input id="f-{{ name }}" name="{{ name }}" type="{{ 'text' if type == 'url' else type }}" {% if type == 'url' %}inputmode="url"{% endif %}
         value="{{ edit[name] if edit and edit[name] else '' }}" {% if required %}required{% endif %}
