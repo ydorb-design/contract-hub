@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}{{ e.title }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <p class="eyebrow"><a href="{{ url_for('calendar_page') }}">Calendar</a></p>
+    <h1>{{ e.title }}</h1>
+    <p class="muted">{{ e.start[:10] | au_date(true) }}{% if not e.all_day %} · {{ e.start | clock }} to {{ e.end | clock }}{% else %} · All day{% endif %}
+      {% if e.online %}<span class="pill pill-blue">Online</span>{% endif %}
+      {% if e.recurring %}<span class="pill">Repeats</span>{% endif %}
+      {% if e.cancelled %}<span class="pill pill-red">Removed from calendar</span>{% endif %}</p>
+    {% if e.location %}<p class="muted small">{{ e.location }}</p>{% endif %}
+  </div>
+  <div class="head-actions">
+    {% if note %}
+    <a class="btn btn-primary" href="{{ url_for('note_view', nid=note.id) }}">Open meeting notes</a>
+    {% else %}
+    <form method="post" action="{{ url_for('meeting_notes', eid=e.id) }}"><button class="btn btn-primary">Create meeting notes</button></form>
+    {% endif %}
+  </div>
+</header>
+<div class="detail-grid">
+  <div class="stack">
+    <section class="card">
+      {% if note %}
+      <div class="card-head"><h2>Meeting notes</h2><a href="{{ url_for('note_edit', nid=note.id) }}">Edit</a></div>
+      <div class="prose">{{ note.body | markdown if note.body else '' }}</div>
+      {% else %}
+      <p class="empty">No notes yet. Create meeting notes to capture the agenda, decisions and actions.</p>
+      {% endif %}
+      <p class="hint" style="margin-top: 12px">Link to this meeting from anywhere with <code>[[{{ e.label or e.title }}]]</code></p>
+    </section>
+    {% if series %}
+    <section class="card">
+      <div class="card-head"><h2>Other times <span class="count">{{ series | length }}</span></h2></div>
+      <ul class="mention-list">
+        {% for o in series[:12] %}<li><a class="mention-title" href="{{ url_for('meeting_view', eid=o.id) }}"><span class="type-dot type-meeting" aria-hidden="true"></span>{{ o.start | day_label }}{% if not o.all_day %}, {{ o.start | clock }}{% endif %}</a>{% if o.note_id %} <span class="pill pill-green">Notes</span>{% endif %}</li>{% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+  </div>
+  {% with mention_name = e.label or e.title %}{% include "_mentions.html" %}{% endwith %}
+</div>
+{% endblock %}

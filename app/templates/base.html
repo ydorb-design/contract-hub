@@ -14,6 +14,7 @@
   ('pay', 'Pay', url_for('pay')),
   ('tasks', 'Tasks', url_for('tasks')),
   ('notes', 'Notes & meetings', url_for('notes')),
+  ('calendar', 'Calendar', url_for('calendar_page')),
   ('contacts', 'Contacts', url_for('simple_list', kind='contacts')),
   ('links', 'Links', url_for('simple_list', kind='links')),
   ('files', 'Files', url_for('files')),
@@ -38,7 +39,7 @@
     <nav aria-label="Main">
       <ul>
       {% for key, label, href in nav %}
-        {% set active = section == key or (key == 'notes' and request.endpoint in ('note_view', 'note_edit')) or (key == 'timesheet' and request.endpoint in ('time_edit', 'time_report'))  %}
+        {% set active = section == key or (key == 'notes' and request.endpoint in ('note_view', 'note_edit')) or (key == 'calendar' and request.endpoint == 'meeting_view') or (key == 'timesheet' and request.endpoint in ('time_edit', 'time_report'))  %}
         <li><a href="{{ href }}" {% if active %}aria-current="page"{% endif %}>{{ label }}</a></li>
       {% endfor %}
         <li class="show-sm"><a href="{{ url_for('settings_page') }}" {% if request.endpoint == 'settings_page' %}aria-current="page"{% endif %}>Settings</a></li>

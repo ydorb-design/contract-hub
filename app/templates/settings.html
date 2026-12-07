@@ -32,6 +32,26 @@
   <div class="sticky-save"><button class="btn btn-primary">Save settings</button></div>
 </form>
 
+<section class="card" id="calendar">
+  <div class="card-head"><h2>Calendar</h2>{% if ics_masked %}<a href="{{ url_for('calendar_page') }}">Open calendar</a>{% endif %}</div>
+  {% if ics_masked %}
+  <p>Connected to <code>{{ ics_masked }}</code>. {% if ics_last_status %}<span class="{{ '' if ics_last_ok else 'overdue' }}">{{ ics_last_status }}</span>{% if ics_last_sync %} ({{ ics_last_sync[:10] | day_label | lower }} at {{ ics_last_sync[:16] | clock }}){% endif %}.{% endif %} Checks every 15 minutes.</p>
+  <div class="form-inline" style="margin-top: 12px">
+    <form method="post" action="{{ url_for('calendar_sync_now') }}"><button class="btn btn-primary">Sync now</button></form>
+    <form method="post" action="{{ url_for('settings_calendar') }}" data-confirm="Disconnect the calendar? Synced meetings and notes stay."><input type="hidden" name="action" value="clear"><button class="btn">Disconnect</button></form>
+  </div>
+  <details style="margin-top: 12px"><summary class="small">Replace the link</summary>
+  {% else %}
+  <p>Paste the ICS link from your shared Outlook calendar. Only meeting titles, times and locations are stored, never descriptions or attendees. See SETUP.md for how to get the link.</p>
+  {% endif %}
+  <form method="post" action="{{ url_for('settings_calendar') }}" class="form-inline" style="margin-top: 12px">
+    <div class="field grow"><label for="ics-url">Calendar link (ICS)</label>
+      <input id="ics-url" name="ics_url" type="password" autocomplete="off" spellcheck="false" placeholder="https://outlook.office365.com/owa/calendar/…/calendar.ics" required></div>
+    <button class="btn">{{ 'Replace' if ics_masked else 'Connect' }}</button>
+  </form>
+  {% if ics_masked %}</details>{% endif %}
+</section>
+
 <section class="card">
   <div class="card-head"><h2>Starter content</h2></div>
   <p>Load a starter file (settings, notes, contacts, links and tasks).

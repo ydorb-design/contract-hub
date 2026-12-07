@@ -17,6 +17,8 @@ from functools import wraps
 from zoneinfo import ZoneInfo
 
 import markdown as md
+
+import calsync
 import xml.etree.ElementTree as etree
 from markdown.extensions import Extension
 from markdown.inlinepatterns import InlineProcessor
@@ -76,6 +78,10 @@ DEFAULT_SETTINGS = {
     "timer_activity": "",
     "timer_description": "",
     "claims_tax_free_threshold": "1",
+    "ics_url": "",
+    "ics_last_sync": "",
+    "ics_last_status": "",
+    "ics_last_ok": "",
     "public_holidays": TAS_HOLIDAYS,
 }
 
@@ -114,6 +120,12 @@ CREATE TABLE IF NOT EXISTS time_entries (
   hours REAL NOT NULL, activity TEXT, description TEXT, billable INTEGER DEFAULT 1,
   invoice_id INTEGER REFERENCES invoices(id) ON DELETE SET NULL, created_at TEXT);
 CREATE INDEX IF NOT EXISTS idx_time_date ON time_entries(entry_date);
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY, ev_key TEXT NOT NULL UNIQUE, uid TEXT, title TEXT, label TEXT,
+  start TEXT NOT NULL, end TEXT, all_day INTEGER DEFAULT 0, location TEXT, online INTEGER DEFAULT 0,
+  recurring INTEGER DEFAULT 0, cancelled INTEGER DEFAULT 0,
+  note_id INTEGER REFERENCES notes(id) ON DELETE SET NULL, updated_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_events_start ON events(start);
 """
 
 
@@ -294,6 +306,8 @@ def link_targets():
             targets[r["title"].strip().lower()] = ("task", r["id"], r["title"])
         for r in db().execute("SELECT id, name FROM contacts"):
             targets[r["name"].strip().lower()] = ("contact", r["id"], r["name"])
+        for r in db().execute("SELECT id, label FROM events WHERE label IS NOT NULL AND cancelled=0"):
+            targets[r["label"].strip().lower()] = ("meeting", r["id"], r["label"])
         for r in db().execute("SELECT id, title, kind FROM notes"):
             targets[r["title"].strip().lower()] = ("note", r["id"], r["title"])
         g.link_targets = targets
@@ -305,6 +319,8 @@ def target_url(kind, tid):
         return url_for("note_view", nid=tid)
     if kind == "contact":
         return url_for("contact_view", cid=tid)
+    if kind == "meeting":
+        return url_for("meeting_view", eid=tid)
     return url_for("tasks", edit=tid) + "#form"
 
 
@@ -371,8 +387,8 @@ def rename_links(old, new):
 @app.route("/api/link-targets")
 @login_required
 def api_link_targets():
-    labels = {"note": "Note", "contact": "Contact", "task": "Task"}
-    items = sorted(link_targets().values(), key=lambda t: ({"note": 0, "contact": 1, "task": 2}[t[0]], t[2].lower()))
+    labels = {"note": "Note", "contact": "Contact", "task": "Task", "meeting": "Meeting"}
+    items = sorted(link_targets().values(), key=lambda t: ({"note": 0, "contact": 1, "meeting": 2, "task": 3}[t[0]], t[2].lower()))
     return {"items": [{"title": t[2], "type": labels[t[0]]} for t in items]}
 
 
@@ -470,7 +486,9 @@ def dashboard():
                         "overdue": t > due}
             break
     end = parse_date(settings().get("contract_end"))
-    return render_template("dashboard.html", week_hours=week_hours, month_hours=month_hours,
+    meetings = q("SELECT * FROM events WHERE cancelled=0 AND all_day=0 AND end >= ? ORDER BY start LIMIT 6",
+                 (now().strftime("%Y-%m-%dT%H:%M"),)).fetchall()
+    return render_template("dashboard.html", meetings=meetings, calendar_on=bool(settings().get("ics_url")), week_hours=week_hours, month_hours=month_hours,
                            ps=ps, pe=pe, period_hours=period_hours, period_gross=pay_split(period_hours)[0],
                            month_gross=pay_split(month_hours)[0], reminder=reminder,
                            days_left=working_days_left(end) if end else None,
@@ -832,7 +850,8 @@ def note_view(nid):
         if name.strip():
             hit = link_targets().get(name.strip().lower())
             attendees.append((name.strip(), target_url(hit[0], hit[1]) if hit and hit[0] == "contact" else None))
-    return render_template("note_view.html", n=row, kinds=NOTE_KINDS, attendees=attendees,
+    event = db().execute("SELECT * FROM events WHERE note_id=? ORDER BY start LIMIT 1", (nid,)).fetchone()
+    return render_template("note_view.html", n=row, kinds=NOTE_KINDS, attendees=attendees, event=event,
                            mentions=backlinks(row["title"], exclude=("note", nid)))
 
 
@@ -1247,7 +1266,10 @@ def settings_page():
         db().commit()
         flash("Settings saved.")
         return redirect(url_for("settings_page"))
+    s_ = settings()
     return render_template("settings.html", groups=SETTINGS_GROUPS, textareas=TEXTAREAS, selects=SELECTS,
+                           ics_masked=mask_url(s_.get("ics_url", "")), ics_last_sync=s_.get("ics_last_sync", ""),
+                           ics_last_status=s_.get("ics_last_status", ""), ics_last_ok=s_.get("ics_last_ok") == "1",
                            starter_in_data=os.path.exists(STARTER_PATH))
 
 
@@ -1269,6 +1291,136 @@ def backup():
     buf.seek(0)
     return send_file(buf, mimetype="application/zip", as_attachment=True,
                      download_name=f"contract-hub-backup-{today().strftime('%Y%m%d')}.zip")
+
+
+# ---------------------------------------------------------------- calendar
+
+@app.template_filter("clock")
+def clock(value):
+    """'2026-12-09T09:30' -> '9:30am'"""
+    try:
+        d = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return ""
+    return d.strftime("%-I:%M%p").lower().replace(":00", "")
+
+
+@app.template_filter("day_label")
+def day_label(value):
+    d = parse_date((value or "")[:10])
+    if not d:
+        return ""
+    t = today()
+    if d == t:
+        return "Today"
+    if d == t + timedelta(days=1):
+        return "Tomorrow"
+    return d.strftime("%a %-d %b")
+
+
+def mask_url(url):
+    if not url:
+        return ""
+    host = re.sub(r"^[a-z]+://", "", url, flags=re.I).split("/", 1)[0]
+    return f"{host}/…{url[-6:]}"
+
+
+@app.route("/calendar")
+@login_required
+def calendar_page():
+    t = today()
+    show_past = request.args.get("past") == "1"
+    lo = (t - timedelta(days=14 if show_past else 0)).isoformat()
+    hi = (t + timedelta(days=calsync.WINDOW_AHEAD_DAYS + 1)).isoformat()
+    rows = db().execute("SELECT e.*, n.title AS note_title FROM events e LEFT JOIN notes n ON n.id = e.note_id "
+                        "WHERE e.start >= ? AND e.start < ? ORDER BY e.start", (lo, hi)).fetchall()
+    days = []
+    for r in rows:
+        key = r["start"][:10]
+        if not days or days[-1][0] != key:
+            days.append((key, []))
+        days[-1][1].append(r)
+    s_ = settings()
+    return render_template("calendar.html", days=days, show_past=show_past, url_set=bool(s_.get("ics_url")),
+                           last_sync=s_.get("ics_last_sync", ""), last_status=s_.get("ics_last_status", ""),
+                           last_ok=s_.get("ics_last_ok") == "1", today_key=t.isoformat())
+
+
+@app.route("/calendar/<int:eid>")
+@login_required
+def meeting_view(eid):
+    e = db().execute("SELECT * FROM events WHERE id=?", (eid,)).fetchone() or abort(404)
+    note = db().execute("SELECT * FROM notes WHERE id=?", (e["note_id"],)).fetchone() if e["note_id"] else None
+    series = []
+    if e["uid"]:
+        series = db().execute("SELECT * FROM events WHERE uid=? AND id != ? AND cancelled=0 ORDER BY start",
+                              (e["uid"], eid)).fetchall()
+    return render_template("meeting_view.html", e=e, note=note, series=series,
+                           mentions=backlinks(e["label"] or e["title"], exclude=None))
+
+
+@app.route("/calendar/<int:eid>/notes", methods=["POST"])
+@login_required
+def meeting_notes(eid):
+    e = db().execute("SELECT * FROM events WHERE id=?", (eid,)).fetchone() or abort(404)
+    if e["note_id"] and db().execute("SELECT 1 FROM notes WHERE id=?", (e["note_id"],)).fetchone():
+        return redirect(url_for("note_view", nid=e["note_id"]))
+    title = e["label"] or e["title"]
+    existing = db().execute("SELECT id FROM notes WHERE title=?", (title,)).fetchone()
+    if existing:
+        nid = existing["id"]
+    else:
+        when = "" if e["all_day"] else f"{clock(e['start'])} to {clock(e['end'])}"
+        body = (f"{e['title']}, {day_label(e['start'])}{', ' + when if when else ''}.\n\n"
+                "## Agenda\n\n- \n\n## Notes\n\n- \n\n## Decisions\n\n- \n\n## Actions\n\n- [ ] \n")
+        stamp = now().isoformat()
+        nid = db().execute("INSERT INTO notes(kind, title, note_date, attendees, tags, body, pinned, created_at, updated_at) "
+                           "VALUES ('meeting', ?, ?, '', '', ?, 0, ?, ?)",
+                           (title, e["start"][:10], body, stamp, stamp)).lastrowid
+    db().execute("UPDATE events SET note_id=? WHERE id=?", (nid, eid))
+    db().commit()
+    return redirect(url_for("note_edit", nid=nid))
+
+
+@app.route("/calendar/sync", methods=["POST"])
+@login_required
+def calendar_sync_now():
+    url = settings().get("ics_url", "")
+    if not url:
+        flash("Add your calendar link in Settings first.", "error")
+    else:
+        try:
+            _count, msg = calsync.sync(DB_PATH, TZ, url, today())
+            flash(msg + ".")
+        except Exception as e:  # show the reason, keep going
+            calsync.record_error(DB_PATH, TZ, str(e) or e.__class__.__name__)
+            flash(f"Sync failed: {str(e) or e.__class__.__name__}. Check the calendar link in Settings.", "error")
+    g.pop("settings", None)
+    return redirect(request.referrer or url_for("calendar_page"))
+
+
+@app.route("/settings/calendar", methods=["POST"])
+@login_required
+def settings_calendar():
+    if request.form.get("action") == "clear":
+        set_setting("ics_url", "")
+        set_setting("ics_last_status", "")
+        db().commit()
+        flash("Calendar link removed. Synced meetings stay until you delete them.")
+        return redirect(url_for("settings_page") + "#calendar")
+    url = request.form.get("ics_url", "").strip()
+    if not re.match(r"^(https?|webcal)://", url, re.I):
+        flash("Paste the full calendar link, starting with https:// or webcal://", "error")
+        return redirect(url_for("settings_page") + "#calendar")
+    set_setting("ics_url", url)
+    db().commit()
+    try:
+        _count, msg = calsync.sync(DB_PATH, TZ, url, today())
+        flash(f"Calendar connected. {msg}.")
+    except Exception as e:
+        calsync.record_error(DB_PATH, TZ, str(e) or e.__class__.__name__)
+        flash(f"Saved, but the first sync failed: {str(e) or e.__class__.__name__}", "error")
+    return redirect(url_for("settings_page") + "#calendar")
 
 
 # ---------------------------------------------------------------- income API (read-only)
@@ -1402,6 +1554,8 @@ def healthz():
 
 
 init_db()
+if os.environ.get("CALENDAR_SYNC", "1") != "0":
+    calsync.start_background(DB_PATH, TZ)
 if not os.environ.get("SKIP_STARTER"):
     _c = sqlite3.connect(DB_PATH)
     _empty = not _c.execute("SELECT 1 FROM notes UNION SELECT 1 FROM time_entries UNION SELECT 1 FROM tasks LIMIT 1").fetchone()

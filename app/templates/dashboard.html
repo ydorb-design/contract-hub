@@ -54,6 +54,32 @@
   </div>
 </section>
 
+{% if meetings or calendar_on %}
+<section class="card">
+  <div class="card-head"><h2>Coming up</h2><a href="{{ url_for('calendar_page') }}">Calendar</a></div>
+  {% if meetings %}
+  <ul class="list meetings-list">
+    {% for e in meetings %}
+    <li class="list-row">
+      <span class="meeting-when"><strong>{{ e.start | day_label }}</strong><span>{{ e.start | clock }}</span></span>
+      <div class="grow">
+        <a href="{{ url_for('meeting_view', eid=e.id) }}">{{ e.title }}</a>
+        <span class="row-meta">{{ e.start | clock }} to {{ e.end | clock }}{% if e.online %} · Online{% endif %}{% if e.location %} · {{ e.location }}{% endif %}</span>
+      </div>
+      {% if e.note_id %}
+      <a class="btn btn-sm" href="{{ url_for('note_view', nid=e.note_id) }}">Notes</a>
+      {% else %}
+      <form method="post" action="{{ url_for('meeting_notes', eid=e.id) }}"><button class="btn btn-sm">Take notes</button></form>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty">No more meetings in the next 8 weeks.</p>
+  {% endif %}
+</section>
+{% endif %}
+
 <section class="card">
   <div class="card-head"><h2>Week at a glance</h2><a href="{{ url_for('timesheet') }}">Open timesheet</a></div>
   <ol class="week-strip">
