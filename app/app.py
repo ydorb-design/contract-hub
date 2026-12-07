@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 import markdown as md
 
 import calsync
+import transcript as transcript_mod
 import xml.etree.ElementTree as etree
 from markdown.extensions import Extension
 from markdown.inlinepatterns import InlineProcessor
@@ -87,6 +88,7 @@ DEFAULT_SETTINGS = {
     "tracker_time": "12:00",
     "tracker_url": "",
     "tracker_done_week": "",
+    "nri_data_deleted": "",
 }
 
 SCHEMA = """
@@ -153,6 +155,9 @@ def close_db(_exc):
 def init_db():
     conn = sqlite3.connect(DB_PATH)
     conn.executescript(SCHEMA)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(time_entries)")}
+    if "event_id" not in cols:
+        conn.execute("ALTER TABLE time_entries ADD COLUMN event_id INTEGER")
     for k, v in DEFAULT_SETTINGS.items():
         conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (k, v))
     conn.commit()
@@ -536,7 +541,7 @@ def dashboard():
     end = parse_date(settings().get("contract_end"))
     meetings = q("SELECT * FROM events WHERE cancelled=0 AND all_day=0 AND end >= ? ORDER BY start LIMIT 6",
                  (now().strftime("%Y-%m-%dT%H:%M"),)).fetchall()
-    return render_template("dashboard.html", tracker=tracker_reminder(), meetings=meetings, calendar_on=bool(settings().get("ics_url")), week_hours=week_hours, month_hours=month_hours,
+    return render_template("dashboard.html", tracker=tracker_reminder(), contract_end=end_of_contract_status(), meetings=meetings, calendar_on=bool(settings().get("ics_url")), week_hours=week_hours, month_hours=month_hours,
                            ps=ps, pe=pe, period_hours=period_hours, period_gross=pay_split(period_hours)[0],
                            month_gross=pay_split(month_hours)[0], reminder=reminder,
                            days_left=working_days_left(end) if end else None,
@@ -627,18 +632,80 @@ def timesheet():
         d = ws + timedelta(days=i)
         entries = [r for r in rows if r["entry_date"] == d.isoformat()]
         days.append({"date": d, "entries": entries, "total": sum(r["hours"] for r in entries)})
+    logged = {r["event_id"] for r in rows if r["event_id"]}
+    holidays = public_holidays()
+    day_hours = fnum(settings().get("week_target_hours"), 40) / 5 or 8
+    for dd in days:
+        iso = dd["date"].isoformat()
+        dd["suggested"] = [e for e in meeting_suggestions(iso, iso) if e["id"] not in logged]
+        dd["fill"] = (round(day_hours - dd["total"], 2) if dd["date"].weekday() < 5 and dd["date"] not in holidays
+                      and dd["date"] <= today() and dd["total"] < day_hours else 0)
+    suggested_count = sum(len(dd["suggested"]) for dd in days)
     total = sum(r["hours"] for r in rows)
     billable = sum(r["hours"] for r in rows if r["billable"])
     by_activity = {}
     for r in rows:
         by_activity[r["activity"] or "Unassigned"] = by_activity.get(r["activity"] or "Unassigned", 0) + r["hours"]
     return render_template("timesheet.html", days=days, ws=ws, we=we, total=total, billable=billable,
+                           suggested_count=suggested_count, day_hours=day_hours, meeting_activity=meeting_activity(),
                            by_activity=sorted(by_activity.items(), key=lambda x: -x[1]),
                            prev_week=(ws - timedelta(days=7)).isoformat(),
                            next_week=(ws + timedelta(days=7)).isoformat(),
                            billable_gross=pay_split(billable)[0],
                            submission=submitted_weeks().get(ws.isoformat()),
                            target=fnum(settings().get("week_target_hours"), 38))
+
+
+def meeting_activity():
+    acts = activities()
+    return next((a for a in acts if a.lower() in ("meetings", "meeting")), acts[0] if acts else "Meetings")
+
+
+def meeting_suggestions(lo, hi):
+    """Calendar meetings between two dates (inclusive) that could become time entries."""
+    return db().execute("SELECT * FROM events WHERE cancelled=0 AND all_day=0 AND substr(start,1,10) BETWEEN ? AND ? "
+                        "AND id NOT IN (SELECT event_id FROM time_entries WHERE event_id IS NOT NULL) ORDER BY start",
+                        (lo, hi)).fetchall()
+
+
+@app.route("/time/from-calendar", methods=["POST"])
+@login_required
+def time_from_calendar():
+    ids = [int(x) for x in request.form.getlist("event_id") if x.isdigit()]
+    week = parse_date(request.form.get("week"), today())
+    if ids:
+        rows = [r for r in meeting_suggestions("0000", "9999") if r["id"] in ids]
+    else:
+        ws = week_start(week)
+        rows = meeting_suggestions(ws.isoformat(), (ws + timedelta(days=6)).isoformat())
+    act = meeting_activity()
+    for e in rows:
+        st, et = datetime.fromisoformat(e["start"]), datetime.fromisoformat(e["end"] or e["start"])
+        hours = round(max((et - st).total_seconds() / 3600, 0), 2)
+        if hours <= 0:
+            continue
+        db().execute("INSERT INTO time_entries(entry_date, start_time, end_time, hours, activity, description, billable, "
+                     "event_id, created_at) VALUES (?,?,?,?,?,?,1,?,?)",
+                     (e["start"][:10], st.strftime("%H:%M"), et.strftime("%H:%M"), hours, act, e["title"], e["id"],
+                      now().isoformat()))
+    db().commit()
+    flash(f"Added {len(rows)} meeting{'s' if len(rows) != 1 else ''} from your calendar." if rows else "No meetings to add.")
+    return redirect(url_for("timesheet", week=week.isoformat()))
+
+
+@app.route("/time/fill-day", methods=["POST"])
+@login_required
+def time_fill_day():
+    d = parse_date(request.form.get("entry_date")) or abort(400)
+    hours = round(fnum(request.form.get("hours")), 2)
+    act = request.form.get("activity") or (activities()[0] if activities() else "")
+    if hours > 0:
+        db().execute("INSERT INTO time_entries(entry_date, start_time, end_time, hours, activity, description, billable, created_at) "
+                     "VALUES (?, '', '', ?, ?, ?, 1, ?)", (d.isoformat(), hours, act, request.form.get("description", "").strip(),
+                                                         now().isoformat()))
+        db().commit()
+        flash(f"Logged {hm(hours)} of {act} on {au_date(d.isoformat())}. Edit it to add detail.")
+    return redirect(url_for("timesheet", week=d.isoformat()) + f"#day-{d.isoformat()}")
 
 
 @app.route("/time/new", methods=["POST"])
@@ -1385,6 +1452,16 @@ def clock(value):
     return d.strftime("%-I:%M%p").lower().replace(":00", "")
 
 
+@app.template_filter("minutes")
+def minutes_filter(value):
+    """'2026-12-09T09:30' -> minutes since the epoch-ish (for durations)."""
+    try:
+        d = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return 0
+    return int(d.timestamp() // 60) if d.tzinfo else int((d - datetime(2000, 1, 1)).total_seconds() // 60)
+
+
 @app.template_filter("day_label")
 def day_label(value):
     d = parse_date((value or "")[:10])
@@ -1829,6 +1906,261 @@ def tracker_done():
     db().commit()
     flash("Tracker marked as updated for this week.")
     return redirect(url_for("dashboard"))
+
+
+# ---------------------------------------------------------------- transcript import
+
+def transcript_context():
+    eid = request.values.get("event", type=int)
+    nid = request.values.get("note", type=int)
+    event = db().execute("SELECT * FROM events WHERE id=?", (eid,)).fetchone() if eid else None
+    note = db().execute("SELECT * FROM notes WHERE id=?", (nid,)).fetchone() if nid else None
+    if event and not note and event["note_id"]:
+        note = db().execute("SELECT * FROM notes WHERE id=?", (event["note_id"],)).fetchone()
+    if note and not event:
+        event = db().execute("SELECT * FROM events WHERE note_id=? ORDER BY start LIMIT 1", (note["id"],)).fetchone()
+    return event, note
+
+
+@app.route("/transcript", methods=["GET", "POST"])
+@login_required
+def transcript_import():
+    event, note = transcript_context()
+    if request.method == "GET":
+        return render_template("transcript.html", step="input", event=event, note=note)
+    upload = request.files.get("file")
+    text, name = request.form.get("text", ""), ""
+    if upload and upload.filename:
+        name = upload.filename
+        raw = upload.read()
+        text = raw.decode("utf-8", errors="replace")
+    if not text.strip():
+        flash("Paste a transcript or choose a file.", "error")
+        return render_template("transcript.html", step="input", event=event, note=note)
+    contacts = [r["name"] for r in db().execute("SELECT name FROM contacts")]
+    titles = [r["title"] for r in db().execute("SELECT title FROM notes WHERE kind != 'daily' UNION SELECT title FROM tasks")]
+    result = transcript_mod.draft(text, name, contacts=contacts, titles=titles, me=settings().get("your_name", ""),
+                                  keep_full=bool(request.form.get("keep_full")))
+    if not result:
+        flash("Couldn't read any text from that transcript.", "error")
+        return render_template("transcript.html", step="input", event=event, note=note)
+    title = note["title"] if note else (event["label"] or event["title"]) if event else "Meeting notes"
+    when = note["note_date"] if note else event["start"][:10] if event else today().isoformat()
+    return render_template("transcript.html", step="review", event=event, note=note, result=result,
+                           title=title, when=when, attendees=", ".join(result["attendees"]))
+
+
+@app.route("/transcript/save", methods=["POST"])
+@login_required
+def transcript_save():
+    event, note = transcript_context()
+    f = request.form
+    body = f.get("body", "")
+    stamp = now().isoformat()
+    attendees = [a.strip() for a in f.get("attendees", "").split(",") if a.strip()]
+    if note:
+        old = [a.strip() for a in (note["attendees"] or "").split(",") if a.strip()]
+        merged = old + [a for a in attendees if a.lower() not in {o.lower() for o in old}]
+        new_body = (note["body"] or "").rstrip()
+        new_body = (new_body + "\n\n---\n\n" if new_body else "") + body
+        db().execute("UPDATE notes SET body=?, attendees=?, updated_at=? WHERE id=?",
+                     (new_body, ", ".join(merged), stamp, note["id"]))
+        nid = note["id"]
+    else:
+        title = f.get("title", "").strip() or "Meeting notes"
+        if db().execute("SELECT 1 FROM notes WHERE title=?", (title,)).fetchone():
+            title = f"{title} ({au_date(f.get('note_date') or today().isoformat())})"
+        nid = db().execute("INSERT INTO notes(kind, title, note_date, attendees, tags, body, pinned, created_at, updated_at) "
+                           "VALUES ('meeting', ?, ?, ?, '', ?, 0, ?, ?)",
+                           (title, (parse_date(f.get("note_date")) or today()).isoformat(), ", ".join(attendees), body,
+                            stamp, stamp)).lastrowid
+        if event and not event["note_id"]:
+            db().execute("UPDATE events SET note_id=? WHERE id=?", (nid, event["id"]))
+    db().commit()
+    flash("Transcript notes saved. Check the possible actions, then send them to Tasks.")
+    return redirect(url_for("note_view", nid=nid))
+
+
+# ---------------------------------------------------------------- end of contract
+
+def end_of_contract_status():
+    s_ = settings()
+    end = parse_date(s_.get("contract_end"))
+    if not end or s_.get("nri_data_deleted"):
+        return None
+    days = (end - today()).days
+    if days > 7:
+        return None
+    return {"end": end, "days": days, "ended": days < 0}
+
+
+def safe_name(text, limit=80):
+    text = re.sub(r"\s+", " ", re.sub(r"[\\/:*?\"<>|\n\r\t]+", " ", text or "")).strip()
+    return (text[:limit].rstrip() or "untitled")
+
+
+def csv_bytes(rows, cols):
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(cols)
+    for r in rows:
+        w.writerow([r[c] if r[c] is not None else "" for c in cols])
+    return out.getvalue().encode("utf-8-sig")
+
+
+@app.route("/export/handover.zip")
+@login_required
+def export_handover():
+    q = db().execute
+    buf = io.BytesIO()
+    used = set()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for r in q("SELECT * FROM notes ORDER BY note_date, id"):
+            folder = {"meeting": "Meeting notes", "doc": "Docs", "daily": "Daily notes"}.get(r["kind"], "Notes")
+            base = f"Work records/{folder}/{r['note_date'] or ''} {safe_name(r['title'])}".replace("/ ", "/")
+            name, i = base + ".md", 2
+            while name in used:
+                name, i = f"{base} ({i}).md", i + 1
+            used.add(name)
+            head = [f"# {r['title']}", "", f"Date: {au_date(r['note_date'])}"]
+            if r["attendees"]:
+                head.append(f"People: {r['attendees']}")
+            if r["tags"]:
+                head.append(f"Tags: {r['tags']}")
+            z.writestr(name, "\n".join(head) + "\n\n" + (r["body"] or "") + "\n")
+        z.writestr("Work records/contacts.csv", csv_bytes(q("SELECT * FROM contacts ORDER BY name").fetchall(),
+                                                         ["name", "role", "company", "email", "phone", "notes"]))
+        z.writestr("Work records/tasks.csv", csv_bytes(q("SELECT * FROM tasks ORDER BY id").fetchall(),
+                                                      ["title", "status", "priority", "due_date", "completed_at", "notes"]))
+        z.writestr("Work records/links.csv", csv_bytes(q("SELECT * FROM links ORDER BY title").fetchall(),
+                                                      ["title", "url", "category", "notes"]))
+        z.writestr("Work records/meetings.csv", csv_bytes(
+            q("SELECT e.title, e.start, e.end, e.location, n.title AS notes FROM events e LEFT JOIN notes n ON n.id=e.note_id "
+              "ORDER BY e.start").fetchall(), ["title", "start", "end", "location", "notes"]))
+        for r in q("SELECT * FROM files"):
+            path = os.path.join(UPLOAD_DIR, r["stored_name"])
+            if os.path.exists(path):
+                z.write(path, f"Work records/Files/{r['id']} {safe_name(r['original_name'], 120)}")
+        z.writestr("Your records/time-entries.csv", csv_bytes(
+            q("SELECT * FROM time_entries ORDER BY entry_date, start_time").fetchall(),
+            ["entry_date", "start_time", "end_time", "hours", "activity", "description", "billable"]))
+        z.writestr("Your records/payslips.csv", csv_bytes(
+            q("SELECT * FROM payslips ORDER BY pay_date").fetchall(),
+            ["pay_date", "period_from", "period_to", "hours_paid", "gross", "tax", "net", "super", "notes"]))
+        z.writestr("README.txt", (
+            "Contract Hub export\n\n"
+            "Work records: notes, contacts, tasks, links, meetings and files from the contract. Under the contract "
+            "these belong to the agency. Save them where the agency asks (for example NRI OneDrive or SharePoint), "
+            "not on personal storage, then delete this zip.\n\n"
+            "Your records: hours and payslips, for your own tax records.\n").encode())
+    buf.seek(0)
+    return send_file(buf, mimetype="application/zip", as_attachment=True,
+                     download_name=f"contract-handover-{today().strftime('%Y%m%d')}.zip")
+
+
+@app.route("/end-of-contract/delete", methods=["POST"])
+@login_required
+def end_of_contract_delete():
+    f = request.form
+    if f.get("confirm", "").strip().upper() != "DELETE":
+        flash("Type DELETE to confirm. Nothing was deleted.", "error")
+        return redirect(url_for("settings_page") + "#end")
+    q = db().execute
+    counts = {t: q(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("notes", "contacts", "tasks", "links", "files", "events")}
+    for r in q("SELECT stored_name FROM files").fetchall():
+        try:
+            os.remove(os.path.join(UPLOAD_DIR, r["stored_name"]))
+        except OSError:
+            pass
+    q("UPDATE events SET note_id=NULL")
+    for t in ("events", "notes", "contacts", "tasks", "links", "files"):
+        q(f"DELETE FROM {t}")
+    for k in ("ics_url", "ics_last_sync", "ics_last_status", "ics_last_ok", "tracker_url"):
+        set_setting(k, "")
+    if f.get("clear_descriptions"):
+        q("UPDATE time_entries SET description='', event_id=NULL")
+    if f.get("delete_pay"):
+        for t in ("time_entries", "submissions", "payslips"):
+            q(f"DELETE FROM {t}")
+    set_setting("nri_data_deleted", today().isoformat())
+    db().commit()
+    if os.path.exists(STARTER_PATH):
+        try:
+            os.remove(STARTER_PATH)
+        except OSError:
+            pass
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute("VACUUM")
+    conn.close()
+    flash(f"Deleted {counts['notes']} notes, {counts['contacts']} contacts, {counts['tasks']} tasks, {counts['links']} links, "
+          f"{counts['files']} files and {counts['events']} meetings. Also delete any backup zips and Unraid appdata backups "
+          "made before today.")
+    return redirect(url_for("settings_page") + "#end")
+
+
+# ---------------------------------------------------------------- graph
+
+@app.route("/graph")
+@login_required
+def graph_page():
+    return render_template("graph.html")
+
+
+@app.route("/api/graph")
+@login_required
+def api_graph():
+    targets = link_targets()
+    nodes, edges = {}, set()
+
+    def node(kind, nid, title, sub=""):
+        key = f"{kind}:{nid}"
+        if key not in nodes:
+            nodes[key] = {"id": key, "kind": kind, "title": title, "sub": sub, "url": target_url(kind, nid) if kind != "tag"
+                          else url_for("tag_view", tag=nid)}
+        return key
+
+    def link_text(src, text):
+        for m in WIKILINK_RE.finditer(text or ""):
+            hit = targets.get(split_wikilink(m.group(1))[0].lower())
+            if hit:
+                dst = node(hit[0], hit[1], hit[2])
+                if dst != src:
+                    edges.add(tuple(sorted((src, dst))) + ("link",))
+
+    for r in db().execute("SELECT id, title, kind, body FROM notes"):
+        src = node("note", r["id"], r["title"], NOTE_KINDS.get(r["kind"], ""))
+        if r["kind"] == "daily":
+            nodes[src]["kind_label"] = "daily"
+        link_text(src, r["body"])
+    for r in db().execute("SELECT id, title, notes, status FROM tasks"):
+        src = node("task", r["id"], r["title"], r["status"])
+        link_text(src, r["notes"])
+    for r in db().execute("SELECT id, name, notes, role FROM contacts"):
+        src = node("contact", r["id"], r["name"], r["role"] or "")
+        link_text(src, r["notes"])
+    for r in db().execute("SELECT id, label, title, note_id FROM events WHERE cancelled=0 AND note_id IS NOT NULL"):
+        src = node("meeting", r["id"], r["label"] or r["title"], "Meeting")
+        dst = f"note:{r['note_id']}"
+        if dst in nodes:
+            edges.add(tuple(sorted((src, dst))) + ("meeting",))
+    for tag, items in tag_index().items():
+        t = node("tag", tag, "#" + tag, "Tag")
+        for i in items:
+            m = re.search(r"/(notes|contacts)/(\d+)|edit=(\d+)|/day/([\d-]+)", i["url"])
+            src = None
+            if i["kind"] == "note":
+                src = next((k for k, v in nodes.items() if v["url"] == i["url"] and v["kind"] == "note"), None)
+            elif i["kind"] in ("task", "contact") and m:
+                src = f"{i['kind']}:{m.group(2) or m.group(3)}"
+            if src and src in nodes:
+                edges.add(tuple(sorted((src, t))) + ("tag",))
+    degree = {}
+    for a, b, _k in edges:
+        degree[a] = degree.get(a, 0) + 1
+        degree[b] = degree.get(b, 0) + 1
+    for k, v in nodes.items():
+        v["degree"] = degree.get(k, 0)
+    return {"nodes": list(nodes.values()), "edges": [{"source": a, "target": b, "kind": k} for a, b, k in edges]}
 
 
 @app.route("/healthz")

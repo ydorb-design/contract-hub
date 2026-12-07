@@ -17,6 +17,7 @@
     {% else %}
     <form method="post" action="{{ url_for('meeting_notes', eid=e.id) }}"><button class="btn btn-primary">Create meeting notes</button></form>
     {% endif %}
+    <a class="btn" href="{{ url_for('transcript_import', event=e.id) }}">Import transcript</a>
   </div>
 </header>
 <div class="detail-grid">

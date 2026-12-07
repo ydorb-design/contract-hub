@@ -14,6 +14,16 @@
   </div>
 </header>
 
+{% if contract_end %}
+<section class="callout {% if contract_end.ended %}callout-overdue{% else %}callout-info{% endif %}" role="status">
+  <div>
+    <strong>{% if contract_end.ended %}Your contract ended {{ contract_end.end | au_date }}{% elif contract_end.days == 0 %}Your contract ends today{% else %}Your contract ends {{ contract_end.end.strftime('%A') if contract_end.days < 7 else 'on' }} {{ contract_end.end | au_date }}{% endif %}</strong>
+    <p class="muted">Export your work records for handover, then delete NRI data from this hub.</p>
+  </div>
+  <a class="btn btn-primary" href="{{ url_for('settings_page') }}#end">Export and delete</a>
+</section>
+{% endif %}
+
 {% if tracker %}
 <section class="callout {% if tracker.overdue %}callout-overdue{% else %}callout-info{% endif %}" role="status">
   <div>

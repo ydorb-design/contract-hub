@@ -45,6 +45,19 @@
   </form>
 </section>
 
+{% if suggested_count %}
+<section class="callout callout-info" id="from-calendar">
+  <div>
+    <strong>{{ suggested_count }} meeting{{ '' if suggested_count == 1 else 's' }} from your calendar not logged yet</strong>
+    <p class="muted">Shown in the table below. Add them one at a time, or all at once as {{ meeting_activity }}.</p>
+  </div>
+  <form method="post" action="{{ url_for('time_from_calendar') }}" class="callout-actions">
+    <input type="hidden" name="week" value="{{ ws.isoformat() }}">
+    <button class="btn btn-primary">Add all meetings</button>
+  </form>
+</section>
+{% endif %}
+
 <section class="card" id="add">
   <div class="card-head"><h2>Add time</h2><span class="muted small">Enter start and end, or just hours</span></div>
   <form method="post" action="{{ url_for('time_new') }}" class="form-grid time-form">
@@ -77,6 +90,29 @@
         <td class="actions" data-label=""><a href="{{ url_for('time_edit', eid=e.id) }}">Edit</a></td>
       </tr>
       {% endfor %}
+      {% for e in d.suggested %}
+      <tr class="suggested-row">
+        <td class="nowrap cell-time" data-label="Time">{{ e.start[11:16] }} to {{ (e.end or e.start)[11:16] }}</td>
+        <td data-label="Activity" class="cell-activity"><span class="pill pill-blue">Calendar</span></td>
+        <td data-label="Description" class="desc">{{ e.title }}</td>
+        <td class="num cell-hours" data-label="Hours">{{ ((((e.end or e.start) | minutes) - (e.start | minutes)) / 60) | hm }}</td>
+        <td class="actions" data-label=""><form method="post" action="{{ url_for('time_from_calendar') }}"><input type="hidden" name="event_id" value="{{ e.id }}"><input type="hidden" name="week" value="{{ ws.isoformat() }}"><button class="btn-link">Add</button></form></td>
+      </tr>
+      {% endfor %}
+      {% if d.fill %}
+      <tr class="fill-row">
+        <td colspan="5">
+          <form method="post" action="{{ url_for('time_fill_day') }}" class="fill-form">
+            <input type="hidden" name="entry_date" value="{{ d.date.isoformat() }}">
+            <input type="hidden" name="hours" value="{{ d.fill }}">
+            <span class="muted small">{{ d.fill | hm }} h left to reach {{ day_hours | hrs }} h.</span>
+            <label class="sr-only" for="fill-act-{{ loop.index }}">Activity</label>
+            <select id="fill-act-{{ loop.index }}" name="activity" class="select-sm">{% for a in activity_list %}<option>{{ a }}</option>{% endfor %}</select>
+            <button class="btn btn-sm">Fill the rest</button>
+          </form>
+        </td>
+      </tr>
+      {% endif %}
     </tbody>
     {% endfor %}
     <tfoot><tr class="day-row"><th colspan="3">Week total</th><th class="num">{{ total | hm }}</th><th class="hide-sm"></th></tr></tfoot>

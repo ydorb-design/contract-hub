@@ -87,6 +87,24 @@
   {% endif %}
   {% endcall %}
 
+  {% call acc('end', 'End of contract', 'Hand over work records, then delete them from this hub', ('Deleted ' ~ (s.nri_data_deleted | au_date)) if s.nri_data_deleted else ('Ends ' ~ (s.contract_end | au_date)) if s.contract_end else '') %}
+  <ol class="steps">
+    <li><strong>Export.</strong> Download notes, contacts, tasks, links, meetings and files as Markdown and CSV, plus your hours and payslips separately.
+      Save the work records where NRI asks (for example OneDrive), not on personal storage.
+      <p><a class="btn" href="{{ url_for('export_handover') }}">Download handover export</a></p></li>
+    <li><strong>Delete.</strong> The contract says NRI records must be deleted when it ends. This removes every note, contact, task, link, file and meeting, and disconnects the calendar.
+      <form method="post" action="{{ url_for('end_of_contract_delete') }}" class="stack-sm end-form">
+        <label class="check-label small"><input type="checkbox" name="clear_descriptions" checked> Clear time entry descriptions too (keeps dates, hours and activity for your tax records)</label>
+        <label class="check-label small"><input type="checkbox" name="delete_pay"> Also delete hours, timesheet submissions and payslips</label>
+        <div class="form-inline">
+          <div class="field"><label for="confirm-del">Type DELETE to confirm</label><input id="confirm-del" name="confirm" autocomplete="off" spellcheck="false" pattern="[Dd][Ee][Ll][Ee][Tt][Ee]" required></div>
+          <button class="btn btn-danger">Delete work records</button>
+        </div>
+      </form></li>
+    <li><strong>Backups.</strong> Delete any backup zips you downloaded and any Unraid appdata backups made before the delete. This hub can't reach those.</li>
+  </ol>
+  {% endcall %}
+
   {% call acc('backup', 'Backup', 'Download the database and files as a zip') %}
   <p>Download everything (database and uploaded files) as a zip. Your Unraid appdata backup covers this too, this is just a quick manual copy.</p>
   <a class="btn" href="{{ url_for('backup') }}" style="margin-top: 12px">Download backup</a>

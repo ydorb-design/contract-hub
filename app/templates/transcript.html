@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Import transcript{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <p class="eyebrow">{% if event %}<a href="{{ url_for('meeting_view', eid=event.id) }}">{{ event.title }}</a>{% elif note %}<a href="{{ url_for('note_view', nid=note.id) }}">{{ note.title }}</a>{% else %}Notes &amp; meetings{% endif %}</p>
+    <h1>{% if step == 'review' %}Review draft notes{% else %}Import a transcript{% endif %}</h1>
+    <p class="muted">{% if step == 'review' %}Found {{ result.counts.people }} contact{{ '' if result.counts.people == 1 else 's' }}, {{ result.counts.actions }} possible action{{ '' if result.counts.actions == 1 else 's' }}, {{ result.counts.decisions }} decision{{ '' if result.counts.decisions == 1 else 's' }} and {{ result.counts.questions }} question{{ '' if result.counts.questions == 1 else 's' }} in {{ '{:,}'.format(result.words) }} words. Edit before saving.{% else %}Turns a Whisper transcript into draft meeting notes on this server. No AI or cloud service is used, so it finds actions and decisions from phrases like "can you", "I'll" and "we agreed". Expect to edit it.{% endif %}</p>
+  </div>
+</header>
+
+{% if step == 'input' %}
+<form method="post" enctype="multipart/form-data" class="card stack">
+  {% if event %}<input type="hidden" name="event" value="{{ event.id }}">{% endif %}
+  {% if note %}<input type="hidden" name="note" value="{{ note.id }}">{% endif %}
+  <div class="field"><label for="t-file">Transcript file</label>
+    <input id="t-file" type="file" name="file" accept=".txt,.vtt,.srt,.json,text/plain,text/vtt,application/json">
+    <span class="hint">Whisper .txt, .vtt, .srt or .json. Speaker labels like "Brett: …" are picked up.</span></div>
+  <div class="field"><label for="t-text">Or paste it</label>
+    <textarea id="t-text" name="text" rows="10" placeholder="Paste the transcript here"></textarea></div>
+  <label class="check-label small"><input type="checkbox" name="keep_full" checked> Keep the full transcript at the bottom of the note</label>
+  <div class="acc-actions"><button class="btn btn-primary">Make draft notes</button></div>
+  {% if note %}<p class="hint">The draft is added to the end of “{{ note.title }}”.</p>{% elif event %}<p class="hint">Saving creates meeting notes linked to {{ event.title }}.</p>{% endif %}
+</form>
+{% else %}
+<form method="post" action="{{ url_for('transcript_save') }}" class="card stack">
+  {% if event %}<input type="hidden" name="event" value="{{ event.id }}">{% endif %}
+  {% if note %}<input type="hidden" name="note" value="{{ note.id }}">{% endif %}
+  {% if not note %}
+  <div class="form-grid">
+    <div class="field"><label for="t-title">Title</label><input id="t-title" name="title" value="{{ title }}" required></div>
+    <div class="field"><label for="t-date">Date</label><input id="t-date" type="date" name="note_date" value="{{ when }}"></div>
+  </div>
+  {% endif %}
+  <div class="field"><label for="t-att">People</label><input id="t-att" name="attendees" value="{{ attendees }}">
+    <span class="hint">Comma separated. Names that match a contact link to them.</span></div>
+  <div class="field"><label for="t-body">Draft notes</label>
+    <textarea id="t-body" name="body" rows="22" data-wikilinks>{{ result.body }}</textarea></div>
+  <div class="acc-actions">
+    <a class="btn" href="{{ url_for('transcript_import', event=event.id if event else None, note=note.id if note else None) }}">Start again</a>
+    <button class="btn btn-primary">{% if note %}Add to {{ note.title }}{% else %}Save meeting notes{% endif %}</button>
+  </div>
+</form>
+{% endif %}
+{% endblock %}

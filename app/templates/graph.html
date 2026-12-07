@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Graph{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><p class="eyebrow"><a href="{{ url_for('notes') }}">Notes &amp; meetings</a></p><h1>Graph</h1>
+    <p class="muted">How your notes, contacts, tasks and meetings link together. Drag to move, scroll or pinch to zoom, click to open.</p></div>
+</header>
+<section class="card graph-card">
+  <div class="graph-toolbar">
+    <fieldset class="graph-filters"><legend class="sr-only">Show</legend>
+      <label class="check-label small"><input type="checkbox" data-kind="note" checked><span class="type-dot type-note"></span>Notes</label>
+      <label class="check-label small"><input type="checkbox" data-kind="contact" checked><span class="type-dot type-contact"></span>Contacts</label>
+      <label class="check-label small"><input type="checkbox" data-kind="task" checked><span class="type-dot type-task"></span>Tasks</label>
+      <label class="check-label small"><input type="checkbox" data-kind="meeting" checked><span class="type-dot type-meeting"></span>Meetings</label>
+      <label class="check-label small"><input type="checkbox" data-kind="tag"><span class="type-dot type-tag"></span>Tags</label>
+      <label class="check-label small"><input type="checkbox" data-orphans> Unlinked items</label>
+    </fieldset>
+    <div class="graph-actions">
+      <label class="sr-only" for="graph-find">Find in graph</label>
+      <input id="graph-find" type="search" placeholder="Find" class="select-sm">
+      <button type="button" class="btn btn-sm" data-fit>Fit</button>
+    </div>
+  </div>
+  <div class="graph-wrap">
+    <canvas id="graph" role="img" aria-label="Link graph. Use the search on this page for a text list."></canvas>
+    <div class="graph-tip" hidden></div>
+    <p class="graph-empty empty" hidden>No links yet. Add [[links]] to notes to see them here.</p>
+  </div>
+</section>
+<script src="{{ url_for('static', filename='graph.js') }}" defer></script>
+{% endblock %}

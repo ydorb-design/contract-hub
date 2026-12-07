@@ -23,6 +23,7 @@
     {% if '- [ ] ' in (n.body or '') %}
     <form method="post" action="{{ url_for('note_actions', nid=n.id) }}"><button class="btn">Send actions to tasks</button></form>
     {% endif %}
+    {% if n.kind == 'meeting' %}<a class="btn" href="{{ url_for('transcript_import', note=n.id) }}">Add transcript</a>{% endif %}
     <a class="btn btn-primary" href="{{ url_for('note_edit', nid=n.id) }}">Edit</a>
   </div>
 </header>
