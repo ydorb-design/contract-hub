@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Tasks{% endblock %}
 {% macro task_card(t) %}
-<li class="task {% if t.priority == 'high' %}is-high{% endif %} {% if edit and edit.id == t.id %}is-editing{% endif %}">
+<li class="task {% if t.priority == 'high' %}is-high{% endif %} {% if edit and edit.id == t.id %}is-editing{% endif %}" data-task="{{ t.id }}" data-status="{{ t.status }}" data-url="{{ url_for('task_status', tid=t.id) }}" data-title="{{ t.title }}"{% if t.repeat %} data-repeat="1"{% endif %}>
   <div class="task-top">
     <form method="post" action="{{ url_for('task_status', tid=t.id) }}">
       <input type="hidden" name="status" value="{{ 'todo' if t.status == 'done' else 'done' }}">
@@ -24,12 +24,14 @@
 </li>
 {% endmacro %}
 {% block content %}
-<header class="page-head"><div><h1>Tasks</h1></div></header>
+<header class="page-head"><div><h1>Tasks</h1><p class="muted hide-sm">Drag a task to another lane, or use the buttons on each task.</p></div></header>
+<p class="sr-only" aria-live="polite" id="board-status"></p>
 
 <div class="split">
+  <nav class="lane-jump show-sm" aria-label="Lanes">{% for key, label in [('todo', 'To do'), ('doing', 'In progress'), ('done', 'Done')] %}<a href="#lane-{{ key }}" data-lane-jump="{{ key }}">{{ label }} <span class="count">{{ cols[key] | length }}</span></a>{% endfor %}</nav>
   <div class="board">
     {% for key, label in [('todo', 'To do'), ('doing', 'In progress'), ('done', 'Done')] %}
-    <section class="column">
+    <section class="column" id="lane-{{ key }}" data-lane="{{ key }}" data-label="{{ label }}">
       <h2>{{ label }} <span class="count">{{ cols[key] | length }}</span></h2>
       <ul class="task-list">
         {% for t in cols[key] %}{{ task_card(t) }}{% else %}<li class="empty small">Nothing here</li>{% endfor %}
@@ -64,4 +66,5 @@
     {% if edit %}{% with mention_name = edit.title, inline = true %}{% include "_mentions.html" %}{% endwith %}{% endif %}
   </section>
 </div>
+<script src="{{ url_for('static', filename='board.js') }}" defer></script>
 {% endblock %}

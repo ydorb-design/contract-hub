@@ -1272,12 +1272,18 @@ def task_status(tid):
             db().execute("UPDATE tasks SET status='todo', due_date=?, last_done=? WHERE id=?", (nxt.isoformat(), stamp, tid))
             db().commit()
             flash(f"Done for {au_date(due.isoformat())}. Next one is due {au_date(nxt.isoformat())}.")
+            if request.headers.get("X-Requested-With") == "fetch":
+                return {"ok": True, "status": "todo", "rolled": True, "due_date": nxt.isoformat()}
             return redirect(request.referrer or url_for("tasks"))
         db().execute("UPDATE tasks SET last_done=? WHERE id=?", (stamp, tid))
     if status in ("todo", "doing", "done"):
         db().execute("UPDATE tasks SET status=?, completed_at=? WHERE id=?",
                      (status, now().isoformat() if status == "done" else None, tid))
         db().commit()
+    if request.headers.get("X-Requested-With") == "fetch":
+        if not t or status not in ("todo", "doing", "done"):
+            return {"ok": False}, 400
+        return {"ok": True, "status": status, "rolled": False}
     return redirect(request.referrer or url_for("tasks"))
 
 

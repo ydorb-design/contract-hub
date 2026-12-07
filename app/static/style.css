@@ -793,3 +793,28 @@ a.pill-tag:hover { text-decoration: underline; }
   .tabs a { white-space: nowrap; }
 }
 .pill-repeat { display: inline-flex; align-items: center; gap: 4px; background: var(--accent-soft); color: var(--accent-text); margin-left: 0; }
+
+/* Tasks board drag and drop */
+.board [data-task] { cursor: grab; -webkit-touch-callout: none; }
+.board [data-task] .task-title { -webkit-user-select: none; user-select: none; }
+.board .column { border-radius: var(--radius-lg); transition: background .15s var(--ease), box-shadow .15s var(--ease); }
+.board .column.is-drop { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent) inset; }
+.board .column.is-drop .task-list { min-height: 64px; }
+.board .column { padding: var(--space-1); margin: calc(var(--space-1) * -1); }
+.task.is-dragging { opacity: .35; }
+.task.is-pressing { transform: scale(.98); transition: transform .28s var(--ease); }
+.task.is-dropped { animation: task-drop .6s var(--ease); }
+@keyframes task-drop { from { box-shadow: 0 0 0 3px var(--accent); } to { box-shadow: var(--shadow); } }
+.task-ghost { position: fixed; z-index: 1000; pointer-events: none; margin: 0; list-style: none; box-shadow: var(--shadow-lg); cursor: grabbing; opacity: .96; }
+body.is-board-dragging, body.is-board-dragging * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
+@media (prefers-reduced-motion: reduce) { .task.is-dropped { animation: none; } .task.is-pressing { transition: none; } }
+.lane-jump { display: none; }
+@media (max-width: 719px) {
+  .lane-jump { display: flex; gap: var(--space-2); margin-bottom: var(--space-3); }
+  .lane-jump a { flex: 1; text-align: center; padding: 6px 8px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); font-size: 13px; font-weight: 550; text-decoration: none; }
+  .lane-jump .count { color: var(--text-3); font-weight: 500; }
+  .board { display: flex; gap: var(--space-3); overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain;
+    margin: 0 calc(var(--space-4) * -1); padding: var(--space-1) var(--space-4); scroll-padding: 0 var(--space-4); scrollbar-width: none; }
+  .board::-webkit-scrollbar { display: none; }
+  .board .column { flex: 0 0 84%; scroll-snap-align: start; margin: 0; }
+}
