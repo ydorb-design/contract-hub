@@ -11,7 +11,8 @@
   </div>
   <div class="row-meta">
     {% if t.priority == 'high' %}<span class="pill pill-red">High</span>{% elif t.priority == 'low' %}<span class="pill">Low</span>{% endif %}
-    {% if t.due_date %}<span class="{% if t.status != 'done' and t.due_date < today %}overdue{% endif %}">Due {{ t.due_date | au_date }}</span>{% endif %}
+    {% if t.due_date %}<span class="{% if t.status != 'done' and t.due_date < today %}overdue{% endif %}">{{ 'Next due' if t.repeat else 'Due' }} {{ t.due_date | au_date }}</span>{% endif %}
+    {% if t.repeat %}<span class="pill pill-repeat" title="{{ t | repeat_label }}"><svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 0 1 9.4-3.9M13.5 8a5.5 5.5 0 0 1-9.4 3.9M12 1.5v3h-3M4 14.5v-3h3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>{{ t | repeat_label }}</span>{% endif %}
     {% if t.notes %}<span class="muted">{{ t.notes | plain_links | truncate(60) }}</span>{% endif %}
   </div>
   {% if t.status != 'done' %}
@@ -48,6 +49,12 @@
         <div class="field"><label for="t-pri">Priority</label>
           <select id="t-pri" name="priority">{% for p in ['high', 'normal', 'low'] %}<option value="{{ p }}" {% if (edit.priority if edit else 'normal') == p %}selected{% endif %}>{{ p | capitalize }}</option>{% endfor %}</select></div>
       </div>
+      <div class="form-grid two">
+        <div class="field"><label for="t-rep">Repeat</label>
+          <select id="t-rep" name="repeat">{% for k, l in repeats.items() %}<option value="{{ k }}" {% if (edit.repeat if edit else '') == k %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="t-until">Until <span class="muted">(optional)</span></label><input id="t-until" type="date" name="repeat_until" value="{{ edit.repeat_until if edit else '' }}"></div>
+      </div>
+      <p class="hint">A repeating task moves to its next date when you tick it.</p>
       <div class="field"><label for="t-notes">Notes <span class="muted">(optional, <code>[[</code> to link)</span></label><textarea id="t-notes" name="notes" rows="3" data-wikilinks>{{ edit.notes if edit else '' }}</textarea></div>
       <button class="btn btn-primary btn-block">{{ 'Save' if edit else 'Add task' }}</button>
     </form>

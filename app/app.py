@@ -165,6 +165,10 @@ def init_db():
     cols = {r[1] for r in conn.execute("PRAGMA table_info(time_entries)")}
     if "event_id" not in cols:
         conn.execute("ALTER TABLE time_entries ADD COLUMN event_id INTEGER")
+    tcols = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
+    for col in ("repeat", "repeat_until", "last_done"):
+        if col not in tcols:
+            conn.execute(f"ALTER TABLE tasks ADD COLUMN {col} TEXT DEFAULT ''")
     for k, v in DEFAULT_SETTINGS.items():
         conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (k, v))
     conn.commit()
@@ -1183,8 +1187,46 @@ def tasks():
     edit_id = request.args.get("edit", type=int)
     edit = db().execute("SELECT * FROM tasks WHERE id=?", (edit_id,)).fetchone() if edit_id else None
     mentions = backlinks(edit["title"], exclude=("task", edit["id"])) if edit else []
-    return render_template("tasks.html", cols=cols, edit=edit, show_done=show_done, today=today().isoformat(),
+    return render_template("tasks.html", cols=cols, edit=edit, show_done=show_done, today=today().isoformat(), repeats=REPEATS,
                            mentions=mentions)
+
+
+REPEATS = {"": "Doesn't repeat", "daily": "Every weekday", "weekly": "Every week", "fortnightly": "Every 2 weeks",
+           "monthly": "Every month"}
+
+
+def next_due(due, repeat, holidays=()):
+    """Next occurrence after `due` (a date). Weekdays skip weekends and public holidays."""
+    if repeat == "daily":
+        d = due + timedelta(days=1)
+        while d.weekday() >= 5 or d in holidays:
+            d += timedelta(days=1)
+        return d
+    if repeat == "weekly":
+        return due + timedelta(days=7)
+    if repeat == "fortnightly":
+        return due + timedelta(days=14)
+    if repeat == "monthly":
+        y, m = (due.year + 1, 1) if due.month == 12 else (due.year, due.month + 1)
+        for day in (due.day, 30, 29, 28):
+            try:
+                return date(y, m, day)
+            except ValueError:
+                continue
+    return None
+
+
+@app.template_filter("repeat_label")
+def repeat_label(t):
+    if not t["repeat"]:
+        return ""
+    label = REPEATS.get(t["repeat"], "Repeats")
+    if t["repeat"] in ("weekly", "fortnightly") and t["due_date"]:
+        d = parse_date(t["due_date"])
+        label = f"{label} on {d.strftime('%A')}" if d else label
+    if t["repeat_until"]:
+        label += f" until {au_date(t['repeat_until'])}"
+    return label
 
 
 @app.route("/tasks/save", methods=["POST"])
@@ -1196,18 +1238,22 @@ def task_save():
         flash("Give the task a title.", "error")
         return redirect(url_for("tasks"))
     due = parse_date(f.get("due_date"))
+    repeat = f.get("repeat", "") if f.get("repeat", "") in REPEATS else ""
+    until = parse_date(f.get("repeat_until")) if repeat else None
+    if repeat and not due:
+        due = today()
     data = {"title": title, "priority": f.get("priority", "normal"), "due": due.isoformat() if due else "",
-            "notes": f.get("notes", "").strip()}
+            "notes": f.get("notes", "").strip(), "repeat": repeat, "until": until.isoformat() if until else ""}
     tid = f.get("id", type=int)
     if tid:
         prev = db().execute("SELECT title FROM tasks WHERE id=?", (tid,)).fetchone()
         if prev:
             rename_links(prev["title"], title)
-        db().execute("UPDATE tasks SET title=:title, priority=:priority, due_date=:due, notes=:notes WHERE id=:id",
-                     {**data, "id": tid})
+        db().execute("UPDATE tasks SET title=:title, priority=:priority, due_date=:due, notes=:notes, repeat=:repeat, "
+                     "repeat_until=:until WHERE id=:id", {**data, "id": tid})
     else:
-        db().execute("INSERT INTO tasks(title, status, priority, due_date, notes, created_at) "
-                     "VALUES (:title,'todo',:priority,:due,:notes,:t)", {**data, "t": now().isoformat()})
+        db().execute("INSERT INTO tasks(title, status, priority, due_date, notes, repeat, repeat_until, created_at) "
+                     "VALUES (:title,'todo',:priority,:due,:notes,:repeat,:until,:t)", {**data, "t": now().isoformat()})
     db().commit()
     return redirect(url_for("tasks"))
 
@@ -1216,6 +1262,18 @@ def task_save():
 @login_required
 def task_status(tid):
     status = request.form.get("status")
+    t = db().execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone()
+    if t and status == "done" and t["repeat"]:
+        due = parse_date(t["due_date"]) or today()
+        nxt = next_due(due, t["repeat"], public_holidays())
+        until = parse_date(t["repeat_until"])
+        stamp = now().isoformat()
+        if nxt and (not until or nxt <= until):
+            db().execute("UPDATE tasks SET status='todo', due_date=?, last_done=? WHERE id=?", (nxt.isoformat(), stamp, tid))
+            db().commit()
+            flash(f"Done for {au_date(due.isoformat())}. Next one is due {au_date(nxt.isoformat())}.")
+            return redirect(request.referrer or url_for("tasks"))
+        db().execute("UPDATE tasks SET last_done=? WHERE id=?", (stamp, tid))
     if status in ("todo", "doing", "done"):
         db().execute("UPDATE tasks SET status=?, completed_at=? WHERE id=?",
                      (status, now().isoformat() if status == "done" else None, tid))
@@ -1367,10 +1425,35 @@ def import_starter(conn, overwrite_settings, data=None, update_notes=False):
                 conn.execute("UPDATE tasks SET notes=? WHERE title=?", (t["notes"], t["title"]))
                 counts["updated"] += 1
             continue
-        conn.execute("INSERT INTO tasks(title, status, priority, due_date, notes, created_at) VALUES (?,?,?,?,?,?)",
+        conn.execute("INSERT INTO tasks(title, status, priority, due_date, notes, repeat, repeat_until, created_at) "
+                     "VALUES (?,?,?,?,?,?,?,?)",
                      (t["title"], t.get("status", "todo"), t.get("priority", "normal"), t.get("due_date", ""),
-                      t.get("notes", ""), stamp))
+                      t.get("notes", ""), t.get("repeat", "") if t.get("repeat", "") in REPEATS else "",
+                      t.get("repeat_until", ""), stamp))
         counts["tasks"] += 1
+    # Swap old tasks for a new one: {"replace_tasks": [{"old": ["Title A", ...], "new": "Title B"}]}.
+    # Old tasks that aren't done are deleted, and [[links]] to them now point to the new task.
+    for rep in data.get("replace_tasks", []):
+        new = (rep.get("new") or "").strip()
+        for old in rep.get("old", []):
+            row = conn.execute("SELECT id, status FROM tasks WHERE title=?", (old,)).fetchone()
+            if not row:
+                continue
+            if new:
+                pat = re.compile(r"\[\[" + re.escape(old) + r"(?=(?:#[^\]|]*)?(?:\|[^\]]*)?\]\])", re.I)
+                for table, col in (("notes", "body"), ("tasks", "notes"), ("contacts", "notes")):
+                    for r in conn.execute(f"SELECT id, {col} FROM {table} WHERE {col} LIKE ?", (f"%[[{old}%",)).fetchall():
+                        conn.execute(f"UPDATE {table} SET {col}=? WHERE id=?", (pat.sub("[[" + new, r[1]), r[0]))
+            if row[1] != "done":
+                conn.execute("DELETE FROM tasks WHERE id=?", (row[0],))
+                counts["removed"] = counts.get("removed", 0) + 1
+    # Small text fixes in existing notes: {"replace_text": [{"note": "Title", "find": "old", "replace": "new"}]}
+    for fix in data.get("replace_text", []):
+        row = conn.execute("SELECT id, body FROM notes WHERE title=?", (fix.get("note", ""),)).fetchone()
+        if row and fix.get("find") and fix["find"] in (row[1] or ""):
+            conn.execute("UPDATE notes SET body=?, updated_at=? WHERE id=?",
+                         (row[1].replace(fix["find"], fix.get("replace", "")), stamp, row[0]))
+            counts["updated"] += 1
     conn.execute("INSERT INTO settings(key, value) VALUES('starter_imported', ?) "
                  "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (stamp,))
     conn.commit()
@@ -1403,6 +1486,8 @@ def starter_import_route():
             msg += f" Linked {counts['matched']} note{'s' if counts['matched'] != 1 else ''} to calendar meetings."
         if counts["updated"]:
             msg += f" Updated {counts['updated']} existing item{'s' if counts['updated'] != 1 else ''}."
+        if counts.get("removed"):
+            msg += f" Replaced {counts['removed']} old task{'s' if counts['removed'] != 1 else ''}."
         flash(msg)
     return redirect(url_for("settings_page") + "#starter")
 
@@ -2115,6 +2200,8 @@ def summarise_counts(c):
         parts.append(f"{c['updated']} updated")
     if c.get("matched"):
         parts.append(f"{c['matched']} linked to meetings")
+    if c.get("removed"):
+        parts.append(f"{c['removed']} old task{'s' if c['removed'] != 1 else ''} replaced")
     return ", ".join(parts) or "nothing new"
 
 
@@ -2200,7 +2287,7 @@ def inbox_notice():
     rows = db().execute("SELECT * FROM inbox_files WHERE dismissed=0 ORDER BY id").fetchall()
     if not rows:
         return None
-    total = {"notes": 0, "contacts": 0, "tasks": 0, "links": 0, "updated": 0, "matched": 0}
+    total = {"notes": 0, "contacts": 0, "tasks": 0, "links": 0, "updated": 0, "matched": 0, "removed": 0}
     names, errors = [], []
     for r in rows:
         name = r["path"].rsplit("/", 1)[-1]
