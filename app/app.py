@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 import markdown as md
 
 import calsync
+import inbox
 import transcript as transcript_mod
 import xml.etree.ElementTree as etree
 from markdown.extensions import Extension
@@ -89,6 +90,9 @@ DEFAULT_SETTINGS = {
     "tracker_url": "",
     "tracker_done_week": "",
     "nri_data_deleted": "",
+    "inbox_last_check": "",
+    "inbox_status": "",
+    "inbox_ok": "",
 }
 
 SCHEMA = """
@@ -132,6 +136,9 @@ CREATE TABLE IF NOT EXISTS events (
   recurring INTEGER DEFAULT 0, cancelled INTEGER DEFAULT 0,
   note_id INTEGER REFERENCES notes(id) ON DELETE SET NULL, updated_at TEXT);
 CREATE INDEX IF NOT EXISTS idx_events_start ON events(start);
+CREATE TABLE IF NOT EXISTS inbox_files (
+  id INTEGER PRIMARY KEY, path TEXT NOT NULL, sha TEXT NOT NULL, imported_at TEXT, summary TEXT, error TEXT,
+  dismissed INTEGER DEFAULT 0, UNIQUE(path, sha));
 """
 
 
@@ -541,7 +548,7 @@ def dashboard():
     end = parse_date(settings().get("contract_end"))
     meetings = q("SELECT * FROM events WHERE cancelled=0 AND all_day=0 AND end >= ? ORDER BY start LIMIT 6",
                  (now().strftime("%Y-%m-%dT%H:%M"),)).fetchall()
-    return render_template("dashboard.html", tracker=tracker_reminder(), contract_end=end_of_contract_status(), meetings=meetings, calendar_on=bool(settings().get("ics_url")), week_hours=week_hours, month_hours=month_hours,
+    return render_template("dashboard.html", inbox_note=inbox_notice(), tracker=tracker_reminder(), contract_end=end_of_contract_status(), meetings=meetings, calendar_on=bool(settings().get("ics_url")), week_hours=week_hours, month_hours=month_hours,
                            ps=ps, pe=pe, period_hours=period_hours, period_gross=pay_split(period_hours)[0],
                            month_gross=pay_split(month_hours)[0], reminder=reminder,
                            days_left=working_days_left(end) if end else None,
@@ -1417,7 +1424,9 @@ def settings_page():
     return render_template("settings.html", groups=SETTINGS_GROUPS, textareas=TEXTAREAS, selects=SELECTS,
                            ics_masked=mask_url(s_.get("ics_url", "")), ics_last_sync=s_.get("ics_last_sync", ""),
                            ics_last_status=s_.get("ics_last_status", ""), ics_last_ok=s_.get("ics_last_ok") == "1",
-                           starter_in_data=os.path.exists(STARTER_PATH), api_enabled=bool(API_TOKEN))
+                           starter_in_data=os.path.exists(STARTER_PATH), api_enabled=bool(API_TOKEN),
+                           inbox_on=inbox.enabled(), inbox_repo=inbox.REPO, inbox_path=inbox.PATH, inbox_branch=inbox.BRANCH,
+                           inbox_token=bool(inbox.TOKEN), inbox_files=inbox_recent() if inbox.enabled() else [])
 
 
 @app.route("/backup.zip")
@@ -2093,9 +2102,141 @@ def end_of_contract_delete():
     conn.execute("VACUUM")
     conn.close()
     flash(f"Deleted {counts['notes']} notes, {counts['contacts']} contacts, {counts['tasks']} tasks, {counts['links']} links, "
-          f"{counts['files']} files and {counts['events']} meetings. Also delete any backup zips and Unraid appdata backups "
-          "made before today.")
+          f"{counts['files']} files and {counts['events']} meetings. The inbox is paused. Also delete any backup zips, "
+          "Unraid appdata backups made before today, and the inbox repo on GitHub.")
     return redirect(url_for("settings_page") + "#end")
+
+
+# ---------------------------------------------------------------- GitHub inbox
+
+def summarise_counts(c):
+    parts = [f"{c[k]} {k[:-1] if c[k] == 1 else k}" for k in ("notes", "contacts", "tasks", "links") if c.get(k)]
+    if c.get("updated"):
+        parts.append(f"{c['updated']} updated")
+    if c.get("matched"):
+        parts.append(f"{c['matched']} linked to meetings")
+    return ", ".join(parts) or "nothing new"
+
+
+def inbox_check(db_path=DB_PATH):
+    """Import new or changed JSON files from the inbox. Safe to run any time."""
+    if not inbox.enabled():
+        return "Inbox is off"
+    conn = sqlite3.connect(db_path, timeout=30)
+    conn.row_factory = sqlite3.Row
+    stamp = now().isoformat(timespec="seconds")
+
+    def status(text, ok):
+        for k, v in (("inbox_last_check", stamp), ("inbox_status", text), ("inbox_ok", "1" if ok else "")):
+            conn.execute("INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (k, v))
+        conn.commit()
+
+    try:
+        if (conn.execute("SELECT value FROM settings WHERE key='nri_data_deleted'").fetchone() or [""])[0]:
+            status("Paused: work records were deleted at the end of the contract", False)
+            return "paused"
+        try:
+            files = inbox.list_files()
+        except RuntimeError as e:
+            status(str(e), False)
+            return str(e)
+        new = 0
+        for f in sorted(files, key=lambda x: x["name"]):
+            if conn.execute("SELECT 1 FROM inbox_files WHERE path=? AND sha=?", (f["path"], f["sha"])).fetchone():
+                continue
+            summary, error = None, None
+            try:
+                data = inbox.download(f["path"])
+                if not isinstance(data, dict):
+                    raise ValueError("not a JSON object")
+                data.pop("settings", None)  # the inbox never changes pay or contract settings
+                prev = (conn.execute("SELECT value FROM settings WHERE key='starter_imported'").fetchone() or [""])[0]
+                with app.app_context():
+                    counts = import_starter(conn, overwrite_settings=False, data=data,
+                                            update_notes=bool(data.get("update_existing")))
+                conn.execute("UPDATE settings SET value=? WHERE key='starter_imported'", (prev,))
+                summary = json.dumps(counts)
+            except (RuntimeError, ValueError, KeyError, TypeError) as e:
+                error = str(e) or e.__class__.__name__
+            conn.execute("INSERT INTO inbox_files(path, sha, imported_at, summary, error) VALUES (?,?,?,?,?)",
+                         (f["path"], f["sha"], stamp, summary, error))
+            conn.commit()
+            new += 1
+        status(f"Checked {len(files)} file{'s' if len(files) != 1 else ''}, imported {new} new", True)
+        return "ok"
+    finally:
+        conn.close()
+
+
+def start_inbox_background():
+    import threading
+    import time as _time
+
+    def loop():
+        _time.sleep(30)
+        while True:
+            try:
+                inbox_check()
+            except Exception as e:  # keep the loop alive
+                app.logger.warning("Inbox check failed: %s", e)
+            _time.sleep(inbox.POLL_SECONDS)
+
+    threading.Thread(target=loop, name="inbox", daemon=True).start()
+
+
+def inbox_recent(limit=10):
+    rows = db().execute("SELECT * FROM inbox_files ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    out = []
+    for r in rows:
+        counts = json.loads(r["summary"]) if r["summary"] else None
+        out.append({"id": r["id"], "name": r["path"].rsplit("/", 1)[-1], "when": r["imported_at"], "error": r["error"],
+                    "summary": summarise_counts(counts) if counts else "", "dismissed": r["dismissed"]})
+    return out
+
+
+def inbox_notice():
+    if not inbox.enabled():
+        return None
+    rows = db().execute("SELECT * FROM inbox_files WHERE dismissed=0 ORDER BY id").fetchall()
+    if not rows:
+        return None
+    total = {"notes": 0, "contacts": 0, "tasks": 0, "links": 0, "updated": 0, "matched": 0}
+    names, errors = [], []
+    for r in rows:
+        name = r["path"].rsplit("/", 1)[-1]
+        if r["error"]:
+            errors.append(name)
+            continue
+        names.append(name)
+        for k, v in json.loads(r["summary"] or "{}").items():
+            if k in total:
+                total[k] += v
+    return {"summary": summarise_counts(total), "files": names, "errors": errors, "notes": total["notes"]}
+
+
+@app.route("/inbox/check", methods=["POST"])
+@login_required
+def inbox_check_now():
+    result = inbox_check()
+    msg = f"Inbox: {settings_fresh('inbox_status') or result}"
+    if settings_fresh("inbox_ok") == "1":
+        flash(msg)
+    else:
+        flash(msg, "error")
+    return redirect(request.form.get("next") or (url_for("settings_page") + "#inbox"))
+
+
+@app.route("/inbox/dismiss", methods=["POST"])
+@login_required
+def inbox_dismiss():
+    db().execute("UPDATE inbox_files SET dismissed=1 WHERE dismissed=0")
+    db().commit()
+    return redirect(url_for("dashboard"))
+
+
+def settings_fresh(key):
+    row = db().execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return row[0] if row else ""
 
 
 # ---------------------------------------------------------------- graph
@@ -2171,6 +2312,8 @@ def healthz():
 init_db()
 if os.environ.get("CALENDAR_SYNC", "1") != "0":
     calsync.start_background(DB_PATH, TZ)
+if inbox.enabled() and os.environ.get("INBOX_SYNC", "1") != "0":
+    start_inbox_background()
 if not os.environ.get("SKIP_STARTER"):
     _c = sqlite3.connect(DB_PATH)
     _empty = not _c.execute("SELECT 1 FROM notes UNION SELECT 1 FROM time_entries UNION SELECT 1 FROM tasks LIMIT 1").fetchone()

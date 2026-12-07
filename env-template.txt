@@ -23,3 +23,8 @@ MAX_UPLOAD_MB=200
 # Optional: lets another app on your network read GET /api/income (e.g. Firenance).
 # 32+ random characters. Leave blank to keep the API switched off.
 API_TOKEN=
+
+# Optional: inbox. The hub checks this private GitHub repo's inbox/ folder every 15 minutes
+# and imports new notes files. Token: fine-grained, this repo only, Contents read-only.
+INBOX_REPO=ydorb-design/contract-hub-inbox
+GITHUB_INBOX_TOKEN=

@@ -14,6 +14,19 @@
   </div>
 </header>
 
+{% if inbox_note %}
+<section class="callout {% if inbox_note.errors and not inbox_note.files %}callout-overdue{% else %}callout-done{% endif %}" role="status">
+  <div>
+    <strong>{% if inbox_note.files %}Inbox added {{ inbox_note.summary }}{% else %}Inbox file couldn't be imported{% endif %}</strong>
+    <p class="muted">{% if inbox_note.files %}From {{ inbox_note.files | join(', ') }}.{% endif %}{% if inbox_note.errors %} Couldn't read {{ inbox_note.errors | join(', ') }}: see Settings > Inbox.{% endif %}</p>
+  </div>
+  <div class="callout-actions">
+    {% if inbox_note.notes %}<a class="btn" href="{{ url_for('notes') }}">See notes</a>{% endif %}
+    <form method="post" action="{{ url_for('inbox_dismiss') }}"><button class="btn btn-primary">Got it</button></form>
+  </div>
+</section>
+{% endif %}
+
 {% if contract_end %}
 <section class="callout {% if contract_end.ended %}callout-overdue{% else %}callout-info{% endif %}" role="status">
   <div>

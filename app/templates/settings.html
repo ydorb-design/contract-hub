@@ -79,6 +79,24 @@
   {% if starter_in_data %}<p class="hint" style="margin-top: 8px">A starter.json is also in the data folder. Import with no file chosen to use it.</p>{% endif %}
   {% endcall %}
 
+  {% call acc('inbox', 'Inbox', 'Picks up notes files from a private GitHub repo automatically', ('Paused' if s.nri_data_deleted else ('On' if s.inbox_ok else 'Problem')) if inbox_on else 'Off') %}
+  {% if inbox_on %}
+  <p>Checks <code>{{ inbox_repo }}/{{ inbox_path }}</code> ({{ inbox_branch }}) every 15 minutes and imports each new or changed .json file once. It only adds what's missing and never changes your pay or contract settings.{% if not inbox_token %} <strong>No token set</strong>, so this only works for a public repo.{% endif %}</p>
+  <p class="small {{ '' if s.inbox_ok else 'overdue' }}" style="margin-top: 8px">{% if s.inbox_last_check %}Last checked {{ s.inbox_last_check[:10] | day_label | lower }} at {{ s.inbox_last_check[:16] | clock }}: {{ s.inbox_status }}{% else %}Not checked yet.{% endif %}</p>
+  <form method="post" action="{{ url_for('inbox_check_now') }}" style="margin-top: 12px"><button class="btn btn-primary">Check now</button></form>
+  {% if inbox_files %}
+  <h3 class="acc-sub" style="margin-top: 20px">Recent files</h3>
+  <ul class="list">
+    {% for f in inbox_files %}
+    <li class="list-row"><div class="grow"><span>{{ f.name }}</span><span class="row-meta {{ 'overdue' if f.error else '' }}">{{ f.when[:10] | au_date }} · {{ ('Failed: ' ~ f.error) if f.error else f.summary }}</span></div></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% else %}
+  <p>Off. To turn it on, add <code>INBOX_REPO</code> and <code>GITHUB_INBOX_TOKEN</code> to the Compose settings on Unraid and click Compose Up. See SETUP.md section 12.</p>
+  {% endif %}
+  {% endcall %}
+
   {% call acc('api', 'Income API', 'Lets other apps on your network read projected income', 'On' if api_enabled else 'Off') %}
   {% if api_enabled %}
   <p>Other apps can read <code>/api/income</code> with the token from your Compose settings (<code>Authorization: Bearer …</code>). It's read-only.</p>
