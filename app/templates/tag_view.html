@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}#{{ tag }}{% endblock %}
+{% block content %}
+<header class="page-head"><div><p class="eyebrow"><a href="{{ url_for('tags_page') }}">Tags</a></p><h1>#{{ tag }}</h1>
+  <p class="muted">{{ count }} item{{ '' if count == 1 else 's' }}{% if children %} · includes {% for c in children %}<a class="tag" href="{{ url_for('tag_view', tag=c) }}">#{{ c }}</a>{{ ', ' if not loop.last }}{% endfor %}{% endif %}</p></div></header>
+{% for label, items in groups.items() %}
+<section class="card flush">
+  <h2 class="group-title">{{ label }} <span class="count">{{ items | length }}</span></h2>
+  <ul class="list">
+    {% for i in items %}
+    <li class="list-row"><div class="grow"><a class="row-title" href="{{ i.url }}">{{ i.title | plain_links }}</a>{% if i.meta %}<span class="row-meta">{{ i.meta }}</span>{% endif %}</div></li>
+    {% endfor %}
+  </ul>
+</section>
+{% else %}
+<p class="card empty">Nothing tagged #{{ tag }} yet.</p>
+{% endfor %}
+{% endblock %}

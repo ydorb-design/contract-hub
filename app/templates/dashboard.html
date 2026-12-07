@@ -8,10 +8,24 @@
     <p class="muted">{{ s.client_name }} via {{ s.agency_name }}{% if s.contract_start %} · {{ s.contract_start | au_date }}{% if s.contract_end %} to {{ s.contract_end | au_date }}{% endif %}{% endif %}{% if days_left is not none %} · <strong>{{ days_left }} working day{{ '' if days_left == 1 else 's' }} left</strong>{% endif %}</p>
   </div>
   <div class="head-actions">
+    <a class="btn" href="{{ url_for('day_view') }}">Today's page</a>
     <a class="btn" href="{{ url_for('note_edit', kind='meeting') }}">New meeting note</a>
     <a class="btn btn-primary" href="{{ url_for('timesheet') }}#add">Log time</a>
   </div>
 </header>
+
+{% if tracker %}
+<section class="callout {% if tracker.overdue %}callout-overdue{% else %}callout-info{% endif %}" role="status">
+  <div>
+    <strong>{% if tracker.overdue %}Deliverable tracker was due at {{ tracker.due | clock }}{% else %}Update the deliverable tracker by {{ tracker.due | clock }} today{% endif %}</strong>
+    <p class="muted">{% if tracker.overdue %}Update it now if you haven't, then mark it done.{% elif tracker.mins_left < 60 %}{{ tracker.mins_left }} minutes left.{% else %}It feeds this afternoon's status report.{% endif %}</p>
+  </div>
+  <div class="callout-actions">
+    {% if tracker.url %}<a class="btn" href="{{ tracker.url }}" target="_blank" rel="noopener noreferrer">Open tracker</a>{% endif %}
+    <form method="post" action="{{ url_for('tracker_done') }}"><button class="btn btn-primary">Mark updated</button></form>
+  </div>
+</section>
+{% endif %}
 
 {% if reminder %}
 <section class="callout {% if reminder.overdue %}callout-overdue{% endif %}" role="status">

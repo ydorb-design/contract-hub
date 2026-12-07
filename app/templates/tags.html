@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Tags{% endblock %}
+{% block content %}
+<header class="page-head"><div><p class="eyebrow"><a href="{{ url_for('notes') }}">Notes &amp; meetings</a></p><h1>Tags</h1>
+  <p class="muted">Type <code>#tag</code> anywhere in a note, task, contact or time entry. Use <code>#parent/child</code> to nest.</p></div></header>
+{% if tags %}
+<section class="card">
+  <ul class="tag-cloud">
+    {% for t, items in tags %}
+    <li><a class="tag tag-lg" href="{{ url_for('tag_view', tag=t) }}">#{{ t }} <span class="count">{{ items | length }}</span></a></li>
+    {% endfor %}
+  </ul>
+</section>
+{% else %}
+<p class="card empty">No tags yet. Add <code>#research</code> or similar to a note to start.</p>
+{% endif %}
+{% endblock %}

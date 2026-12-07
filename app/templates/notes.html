@@ -4,6 +4,7 @@
 <header class="page-head">
   <div><h1>Notes &amp; meetings</h1></div>
   <div class="head-actions">
+    <a class="btn" href="{{ url_for('tags_page') }}">Tags</a>
     <a class="btn" href="{{ url_for('note_edit', kind='doc') }}">New doc</a>
     <a class="btn" href="{{ url_for('note_edit', kind='note') }}">New note</a>
     <a class="btn btn-primary" href="{{ url_for('note_edit', kind='meeting') }}">New meeting note</a>
@@ -35,7 +36,7 @@
         <span class="row-meta">
           {{ n.note_date | au_date }}
           {% if n.attendees %} · {{ n.attendees }}{% endif %}
-          {% for t in (n.tags or '').split(',') if t.strip() %}<span class="pill">{{ t.strip() }}</span>{% endfor %}
+          {% for t in (n.tags or '').split(',') if t.strip() %}<a class="pill pill-tag" href="{{ url_for('tag_view', tag=t | tag_slug) }}">#{{ t | tag_slug }}</a>{% endfor %}
         </span>
       </div>
       {% if n.pinned %}<span class="pin">Pinned</span>{% endif %}

@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}{{ d.strftime('%a %-d %b') }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <p class="eyebrow">{% if is_today %}Today{% else %}Daily page{% endif %}</p>
+    <h1>{{ d.strftime('%A %-d %B') }}</h1>
+    <p class="muted">{{ meetings | length }} meeting{{ '' if meetings | length == 1 else 's' }} · {{ total | hm }} h logged · Link here with <code>[[{{ iso }}]]</code></p>
+  </div>
+  <nav class="head-actions day-nav" aria-label="Change day">
+    <a class="btn" href="{{ url_for('day_view', day=prev) }}" aria-label="Previous day">←</a>
+    {% if not is_today %}<a class="btn" href="{{ url_for('day_view') }}">Today</a>{% endif %}
+    <a class="btn" href="{{ url_for('day_view', day=next) }}" aria-label="Next day">→</a>
+  </nav>
+</header>
+
+<div class="detail-grid">
+  <div class="stack">
+    <section class="card" id="daily-note">
+      <div class="card-head"><h2>Daily note</h2>{% if daily and daily.body %}<button type="button" class="btn-link small" data-toggle-edit>Edit</button>{% endif %}</div>
+      {% if daily and daily.body %}<div class="prose" data-view>{{ daily.body | markdown }}</div>{% endif %}
+      <form method="post" action="{{ url_for('day_note_save', day=iso) }}" class="stack-sm" data-edit {% if daily and daily.body %}hidden{% endif %}>
+        <label class="sr-only" for="daily-body">Daily note</label>
+        <textarea id="daily-body" name="body" rows="6" data-wikilinks placeholder="What happened today? [[links]] and #tags work here.">{{ daily.body if daily else '' }}</textarea>
+        <div class="acc-actions"><button class="btn btn-primary">Save note</button></div>
+      </form>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Meetings</h2><a href="{{ url_for('calendar_page') }}">Calendar</a></div>
+      {% if meetings %}
+      <ul class="list meetings-list">
+        {% for e in meetings %}
+        <li class="list-row {% if e.cancelled %}is-cancelled{% endif %}">
+          <span class="meeting-when"><strong>{% if e.all_day %}All day{% else %}{{ e.start | clock }}{% endif %}</strong>{% if not e.all_day %}<span>{{ e.end | clock }}</span>{% endif %}</span>
+          <div class="grow">
+            <a href="{{ url_for('meeting_view', eid=e.id) }}">{{ e.title }}</a>
+            {% if e.note_id %}<span class="row-meta">Notes: <a href="{{ url_for('note_view', nid=e.note_id) }}">{{ e.note_title }}</a></span>{% elif e.cancelled %}<span class="row-meta">Cancelled</span>{% endif %}
+          </div>
+          {% if not e.note_id and not e.cancelled %}<form method="post" action="{{ url_for('meeting_notes', eid=e.id) }}"><button class="btn btn-sm">Take notes</button></form>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}<p class="empty">No meetings.</p>{% endif %}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Notes from this day</h2><a href="{{ url_for('note_edit', kind='note') }}">New note</a></div>
+      {% if day_notes %}
+      <ul class="list">
+        {% for n in day_notes %}
+        <li class="list-row"><div class="grow"><a class="row-title" href="{{ url_for('note_view', nid=n.id) }}">{{ n.title }}</a><span class="row-meta">{{ kinds[n.kind] }}</span></div></li>
+        {% endfor %}
+      </ul>
+      {% else %}<p class="empty">No notes dated this day.</p>{% endif %}
+    </section>
+  </div>
+
+  <div class="stack">
+    <section class="card">
+      <div class="card-head"><h2>Tasks</h2><a href="{{ url_for('tasks') }}">All tasks</a></div>
+      {% set groups = [('Overdue', overdue), ('Due', due), ('In progress', doing), ('Done', completed)] %}
+      {% set ns = namespace(any=false) %}
+      {% for label, rows in groups if rows %}{% set ns.any = true %}
+      <h3 class="acc-sub">{{ label }}</h3>
+      <ul class="list day-tasks">
+        {% for t in rows %}
+        <li class="list-row"><div class="grow"><a class="row-title {% if t.status == 'done' %}is-done{% endif %}" href="{{ url_for('tasks', edit=t.id) }}#form">{{ t.title | plain_links }}</a>{% if label == 'Overdue' %}<span class="row-meta overdue">Due {{ t.due_date | au_date }}</span>{% endif %}</div></li>
+        {% endfor %}
+      </ul>
+      {% endfor %}
+      {% if not ns.any %}<p class="empty">Nothing due.</p>{% endif %}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Time</h2><a href="{{ url_for('timesheet', week=iso) }}">Timesheet</a></div>
+      {% if entries %}
+      <ul class="list">
+        {% for e in entries %}
+        <li class="list-row"><div class="grow"><span>{{ e.description or e.activity or 'Entry' }}</span><span class="row-meta">{{ e.activity }}{% if e.start_time %} · {{ e.start_time }} to {{ e.end_time }}{% endif %}</span></div><span class="num">{{ e.hours | hm }}</span></li>
+        {% endfor %}
+      </ul>
+      {% else %}<p class="empty">No time logged.</p>{% endif %}
+    </section>
+
+    {% with mention_name = iso %}{% include "_mentions.html" %}{% endwith %}
+  </div>
+</div>
+{% endblock %}

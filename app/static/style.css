@@ -732,3 +732,22 @@ input, select, textarea { border-radius: 10px; background: var(--surface); borde
   .acc-actions .btn { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { .acc-chevron { transition: none; } }
+
+/* Tags */
+a.tag, .tag { color: var(--accent-text); background: var(--accent-soft); border-radius: 999px; padding: 0 7px; font-size: .92em; font-weight: 550; text-decoration: none; white-space: nowrap; }
+a.tag:hover { text-decoration: underline; }
+.tag-lg { font-size: 14px; padding: 4px 12px; display: inline-flex; gap: 6px; align-items: baseline; }
+.tag-lg .count { font-weight: 500; color: var(--text-3); font-size: 12px; }
+.tag-cloud { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+a.pill-tag { color: var(--accent-text); background: var(--accent-soft); text-decoration: none; }
+a.pill-tag:hover { text-decoration: underline; }
+
+/* Daily page */
+.day-nav .btn { min-width: 40px; justify-content: center; }
+.row-title.is-done { text-decoration: line-through; color: var(--text-3); }
+.day-tasks + .acc-sub { margin-top: var(--space-4); }
+.agenda-date a { color: inherit; text-decoration: none; }
+.agenda-date a:hover { color: var(--accent-text); text-decoration: underline; }
+.agenda-day.is-today .agenda-date a { color: var(--accent-text); }
+#daily-note textarea { min-height: 140px; }
+@media (max-width: 719px) { .head-actions.day-nav { width: auto; } .day-nav .btn { flex: 0 0 auto; } }

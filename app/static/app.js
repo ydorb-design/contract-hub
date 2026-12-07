@@ -224,3 +224,15 @@
   if (toggle) toggle.addEventListener("click", () => { const open = !accs.every(d => d.open); accs.forEach(d => { d.open = open; }); sync(); });
   sync();
 })();
+
+// Daily note: switch between view and edit
+document.querySelectorAll("[data-toggle-edit]").forEach(function (btn) {
+  btn.addEventListener("click", function () {
+    var card = btn.closest(".card");
+    var view = card.querySelector("[data-view]"), form = card.querySelector("[data-edit]");
+    if (view) view.hidden = true;
+    form.hidden = false;
+    btn.hidden = true;
+    var ta = form.querySelector("textarea"); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+  });
+});

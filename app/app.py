@@ -83,6 +83,10 @@ DEFAULT_SETTINGS = {
     "ics_last_status": "",
     "ics_last_ok": "",
     "public_holidays": TAS_HOLIDAYS,
+    "tracker_day": "thu",
+    "tracker_time": "12:00",
+    "tracker_url": "",
+    "tracker_done_week": "",
 }
 
 SCHEMA = """
@@ -316,7 +320,8 @@ def link_targets():
 
 def target_url(kind, tid):
     if kind == "note":
-        return url_for("note_view", nid=tid)
+        title = daily_titles().get(tid)
+        return url_for("day_view", day=title) if title else url_for("note_view", nid=tid)
     if kind == "contact":
         return url_for("contact_view", cid=tid)
     if kind == "meeting":
@@ -333,6 +338,9 @@ class WikiLinkProcessor(InlineProcessor):
         if hit:
             el.set("href", target_url(hit[0], hit[1]))
             el.set("class", f"wikilink wikilink-{hit[0]}")
+        elif ISO_DATE_RE.fullmatch(target):
+            el.set("href", url_for("day_view", day=target))
+            el.set("class", "wikilink wikilink-day")
         else:
             el.set("href", url_for("note_edit", title=target))
             el.set("class", "wikilink wikilink-missing")
@@ -340,9 +348,49 @@ class WikiLinkProcessor(InlineProcessor):
         return el, m.start(0), m.end(0)
 
 
+ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+# #tag: starts with a letter, may contain letters, digits, - _ and / (nested). Not inside words, URLs or [[links]].
+TAG_RE = re.compile(r"(?<![\w&/#\[\\])#([A-Za-z][\w-]*(?:/[\w-]+)*)")
+TAG_MD_RE = re.compile(r"(?<![\w&/#\[])\\?#([A-Za-z][\w-]*(?:/[\w-]+)*)")
+HEX_RE = re.compile(r"[0-9a-fA-F]{3}|[0-9a-fA-F]{6}")
+
+
+def is_tag(word):
+    return not (HEX_RE.fullmatch(word) and any(c.isdigit() for c in word))
+
+
+def daily_titles():
+    if "daily_titles" not in g:
+        g.daily_titles = {r["id"]: r["title"] for r in db().execute("SELECT id, title FROM notes WHERE kind='daily'")}
+    return g.daily_titles
+
+
+class TagProcessor(InlineProcessor):
+    def handleMatch(self, m, data):
+        tag = m.group(1)
+        if not is_tag(tag):
+            return None, None, None
+        el = etree.Element("a")
+        el.text = "#" + tag
+        el.set("href", url_for("tag_view", tag=tag.lower()))
+        el.set("class", "tag")
+        return el, m.start(0), m.end(0)
+
+
+from markdown.preprocessors import Preprocessor
+
+
+class TagLinePreprocessor(Preprocessor):
+    """'#tag' at the start of a line is a tag, not a heading (headings need '# ')."""
+    def run(self, lines):
+        return [re.sub(r"^( {0,3})#(?=[A-Za-z])", r"\1\\#", ln) for ln in lines]
+
+
 class WikiLinkExtension(Extension):
     def extendMarkdown(self, mdi):
         mdi.inlinePatterns.register(WikiLinkProcessor(WIKILINK_RE.pattern, mdi), "wikilink", 175)
+        mdi.inlinePatterns.register(TagProcessor(TAG_MD_RE.pattern, mdi), "tag", 185)
+        mdi.preprocessors.register(TagLinePreprocessor(mdi), "taglines", 19)
 
 
 @app.template_filter("plain_links")
@@ -488,7 +536,7 @@ def dashboard():
     end = parse_date(settings().get("contract_end"))
     meetings = q("SELECT * FROM events WHERE cancelled=0 AND all_day=0 AND end >= ? ORDER BY start LIMIT 6",
                  (now().strftime("%Y-%m-%dT%H:%M"),)).fetchall()
-    return render_template("dashboard.html", meetings=meetings, calendar_on=bool(settings().get("ics_url")), week_hours=week_hours, month_hours=month_hours,
+    return render_template("dashboard.html", tracker=tracker_reminder(), meetings=meetings, calendar_on=bool(settings().get("ics_url")), week_hours=week_hours, month_hours=month_hours,
                            ps=ps, pe=pe, period_hours=period_hours, period_gross=pay_split(period_hours)[0],
                            month_gross=pay_split(month_hours)[0], reminder=reminder,
                            days_left=working_days_left(end) if end else None,
@@ -789,7 +837,7 @@ def payslips_csv():
 
 # ---------------------------------------------------------------- notes
 
-NOTE_KINDS = {"note": "Notes", "meeting": "Meeting notes", "doc": "Docs"}
+NOTE_KINDS = {"note": "Notes", "meeting": "Meeting notes", "doc": "Docs", "daily": "Daily notes"}
 
 
 @app.route("/notes")
@@ -1116,15 +1164,22 @@ def task_delete(tid):
 @login_required
 def search():
     qtext = request.args.get("q", "").strip()
+    if re.fullmatch(r"#[A-Za-z][\w/-]*", qtext):
+        return redirect(url_for("tag_view", tag=qtext[1:].lower()))
     results = {}
     if qtext:
         like = f"%{qtext}%"
         q = db().execute
         results = {
-            "Notes": [(url_for("note_view", nid=r["id"]), r["title"], NOTE_KINDS.get(r["kind"], ""))
+            "Notes": [(target_url("note", r["id"]), r["title"], NOTE_KINDS.get(r["kind"], ""))
                       for r in q("SELECT * FROM notes WHERE title LIKE ? OR body LIKE ? OR tags LIKE ? OR attendees LIKE ? "
                                  "ORDER BY note_date DESC LIMIT 25", [like] * 4)],
-            "Tasks": [(url_for("tasks", edit=r["id"]), r["title"], r["status"])
+            "Meetings": [(url_for("meeting_view", eid=r["id"]), r["title"], f"{day_label(r['start'])}"
+                          + ("" if r["all_day"] else f", {clock(r['start'])}"))
+                         for r in q("SELECT * FROM events WHERE title LIKE ? OR location LIKE ? ORDER BY start DESC LIMIT 25", [like] * 2)],
+            "Tags": [(url_for("tag_view", tag=t), "#" + t, f"{len(v)} item{'s' if len(v) != 1 else ''}")
+                     for t, v in sorted(tag_index().items()) if qtext.lower().lstrip("#") in t][:25],
+            "Tasks": [(target_url("task", r["id"]), r["title"], r["status"])
                       for r in q("SELECT * FROM tasks WHERE title LIKE ? OR notes LIKE ? LIMIT 25", [like] * 2)],
             "Contacts": [(url_for("contact_view", cid=r["id"]), r["name"],
                           " · ".join(p for p in (r["role"], r["company"]) if p))
@@ -1158,12 +1213,17 @@ SETTINGS_GROUPS = [
                         ("timesheet_due", "Due details (shown on reminders)")]),
         ("Time", [("rounding_minutes", "Timer rounding (minutes)"), ("week_target_hours", "Weekly target hours"),
                   ("activities", "Activities (one per line)")])]),
+    ("reminders", "Reminders", "Weekly deliverable tracker reminder on the Overview", [
+        ("", [("tracker_day", "Tracker update day"), ("tracker_time", "Due by"),
+              ("tracker_url", "Link to the tracker (optional)")])]),
     ("tax", "Tax and holidays", "Tax-free threshold and public holidays", [
         ("", [("claims_tax_free_threshold", "Claiming the tax-free threshold from this job?"),
               ("public_holidays", "Public holidays (one per line)")])]),
 ]
 TEXTAREAS = {"activities", "public_holidays"}
-SELECTS = {"pay_frequency": [("weekly", "Weekly"), ("fortnightly", "Fortnightly"), ("monthly", "Monthly")],
+SELECTS = {"tracker_day": [("thu", "Thursday"), ("mon", "Monday"), ("tue", "Tuesday"), ("wed", "Wednesday"),
+                           ("fri", "Friday"), ("off", "Off")],
+           "pay_frequency": [("weekly", "Weekly"), ("fortnightly", "Fortnightly"), ("monthly", "Monthly")],
            "timesheet_due_day": [("fri", "Friday of the same week"), ("mon", "Monday after the week")],
            "claims_tax_free_threshold": [("1", "Yes (most people with one job)"), ("0", "No (e.g. you have another main job)")],
            "rate_includes_super": [("0", "No, super is paid on top"), ("1", "Yes, super comes out of the rate")]}
@@ -1610,6 +1670,165 @@ def api_income():
         "periods": periods,
         "totals_remaining": {k: round(sum(p["final"][k] for p in remaining), 2) for k in ("gross", "tax", "net", "super")},
     }
+
+
+# ---------------------------------------------------------------- tags
+
+CODE_RE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
+
+
+def find_tags(text):
+    text = CODE_RE.sub(" ", WIKILINK_RE.sub(" ", text or ""))
+    return {m.group(1).lower() for m in TAG_RE.finditer(text) if is_tag(m.group(1))}
+
+
+def tag_index():
+    """{tag: [item, ...]} from #tags in text plus the Tags field on notes."""
+    if "tag_index" in g:
+        return g.tag_index
+    idx = {}
+
+    def add(tags, item):
+        for t in tags:
+            idx.setdefault(t, []).append(item)
+
+    for r in db().execute("SELECT id, title, kind, tags, body, note_date FROM notes ORDER BY note_date DESC, id DESC"):
+        field = {t.strip().lstrip("#").lower().replace(" ", "-") for t in (r["tags"] or "").split(",") if t.strip()}
+        add(field | find_tags(r["body"]), {"kind": "note", "label": NOTE_KINDS.get(r["kind"], "Note"), "title": r["title"],
+                                           "url": target_url("note", r["id"]), "meta": au_date(r["note_date"])})
+    for r in db().execute("SELECT id, title, notes, status FROM tasks ORDER BY id DESC"):
+        add(find_tags(r["title"]) | find_tags(r["notes"]), {"kind": "task", "label": "Task", "title": r["title"],
+                                                           "url": target_url("task", r["id"]), "meta": r["status"]})
+    for r in db().execute("SELECT id, name, notes, role FROM contacts"):
+        add(find_tags(r["notes"]), {"kind": "contact", "label": "Contact", "title": r["name"],
+                                    "url": target_url("contact", r["id"]), "meta": r["role"] or ""})
+    for r in db().execute("SELECT id, description, entry_date, hours FROM time_entries ORDER BY entry_date DESC"):
+        add(find_tags(r["description"]), {"kind": "time", "label": "Time entry", "title": r["description"],
+                                          "url": url_for("time_edit", eid=r["id"]),
+                                          "meta": f"{au_date(r['entry_date'])} · {hm(r['hours'])} h"})
+    g.tag_index = idx
+    return idx
+
+
+@app.template_filter("tag_slug")
+def tag_slug(t):
+    return t.strip().lstrip("#").lower().replace(" ", "-")
+
+
+@app.route("/tags")
+@login_required
+def tags_page():
+    idx = tag_index()
+    tags = sorted(idx.items(), key=lambda kv: kv[0])
+    return render_template("tags.html", tags=tags)
+
+
+@app.route("/tags/<path:tag>")
+@login_required
+def tag_view(tag):
+    tag = tag.lower().lstrip("#")
+    items = tag_index().get(tag, [])
+    # nested tags: #design also lists #design/forms
+    children = sorted(t for t in tag_index() if t.startswith(tag + "/"))
+    for c in children:
+        items = items + [i for i in tag_index()[c] if i not in items]
+    groups = {}
+    for i in items:
+        groups.setdefault(i["label"], []).append(i)
+    return render_template("tag_view.html", tag=tag, groups=groups, children=children, count=len(items))
+
+
+@app.route("/api/tags")
+@login_required
+def api_tags():
+    return {"items": sorted(tag_index())}
+
+
+# ---------------------------------------------------------------- daily page
+
+def daily_note(d):
+    return db().execute("SELECT * FROM notes WHERE kind='daily' AND note_date=? ORDER BY id LIMIT 1",
+                        (d.isoformat(),)).fetchone()
+
+
+@app.route("/day")
+@app.route("/day/<day>")
+@login_required
+def day_view(day=None):
+    d = parse_date(day) if day else today()
+    if not d:
+        abort(404)
+    iso = d.isoformat()
+    q = db().execute
+    meetings = q("SELECT e.*, n.title AS note_title FROM events e LEFT JOIN notes n ON n.id=e.note_id "
+                 "WHERE substr(e.start,1,10)=? ORDER BY e.all_day DESC, e.start", (iso,)).fetchall()
+    notes_ = q("SELECT * FROM notes WHERE note_date=? AND kind != 'daily' ORDER BY CASE kind WHEN 'meeting' THEN 0 ELSE 1 END, id",
+               (iso,)).fetchall()
+    due = q("SELECT * FROM tasks WHERE status != 'done' AND due_date=? ORDER BY priority='high' DESC, id", (iso,)).fetchall()
+    overdue = q("SELECT * FROM tasks WHERE status != 'done' AND due_date != '' AND due_date < ? ORDER BY due_date",
+                (iso,)).fetchall() if d == today() else []
+    doing = q("SELECT * FROM tasks WHERE status='doing' AND (due_date IS NULL OR due_date='' OR due_date > ?) ORDER BY id",
+              (iso,)).fetchall() if d == today() else []
+    completed = q("SELECT * FROM tasks WHERE status='done' AND substr(completed_at,1,10)=? ORDER BY completed_at", (iso,)).fetchall()
+    entries = q("SELECT * FROM time_entries WHERE entry_date=? ORDER BY start_time, id", (iso,)).fetchall()
+    daily = daily_note(d)
+    return render_template("day.html", d=d, iso=iso, meetings=meetings, day_notes=notes_, due=due, overdue=overdue,
+                           doing=doing, completed=completed, entries=entries, daily=daily,
+                           total=sum(e["hours"] for e in entries), is_today=d == today(), kinds=NOTE_KINDS,
+                           prev=(d - timedelta(days=1)).isoformat(), next=(d + timedelta(days=1)).isoformat(),
+                           mentions=backlinks(iso) if daily is None else backlinks(iso, exclude=("note", daily["id"])))
+
+
+@app.route("/day/<day>/note", methods=["POST"])
+@login_required
+def day_note_save(day):
+    d = parse_date(day) or abort(404)
+    body = request.form.get("body", "")
+    row = daily_note(d)
+    stamp = now().isoformat()
+    if row:
+        db().execute("UPDATE notes SET body=?, updated_at=? WHERE id=?", (body, stamp, row["id"]))
+    elif body.strip():
+        db().execute("INSERT INTO notes(kind, title, note_date, attendees, tags, body, pinned, created_at, updated_at) "
+                     "VALUES ('daily', ?, ?, '', '', ?, 0, ?, ?)", (d.isoformat(), d.isoformat(), body, stamp, stamp))
+    db().commit()
+    flash("Daily note saved.")
+    return redirect(url_for("day_view", day=d.isoformat()))
+
+
+# ---------------------------------------------------------------- deliverable tracker reminder
+
+WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+def tracker_reminder():
+    s_ = settings()
+    day = s_.get("tracker_day", "thu")
+    if day not in WEEKDAYS:
+        return None
+    n = now()
+    t = n.date()
+    if WEEKDAYS[t.weekday()] != day:
+        return None
+    ws = week_start(t).isoformat()
+    if s_.get("tracker_done_week") == ws:
+        return None
+    try:
+        hh, mm = (int(x) for x in (s_.get("tracker_time") or "12:00").split(":")[:2])
+    except ValueError:
+        hh, mm = 12, 0
+    due = n.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    mins = int((due - n).total_seconds() // 60)
+    return {"due": due.strftime("%Y-%m-%dT%H:%M"), "overdue": mins < 0, "mins_left": mins, "url": s_.get("tracker_url", "")}
+
+
+@app.route("/tracker/done", methods=["POST"])
+@login_required
+def tracker_done():
+    set_setting("tracker_done_week", week_start(today()).isoformat())
+    db().commit()
+    flash("Tracker marked as updated for this week.")
+    return redirect(url_for("dashboard"))
 
 
 @app.route("/healthz")

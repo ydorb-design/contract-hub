@@ -24,7 +24,7 @@
 <div class="agenda">
   {% for key, events in days %}
   <section class="agenda-day {% if key == today_key %}is-today{% endif %}">
-    <h2 class="agenda-date"><span>{{ key | day_label }}</span>{% if key == today_key %} <small class="muted">{{ key | au_date(true) }}</small>{% endif %}</h2>
+    <h2 class="agenda-date"><a href="{{ url_for('day_view', day=key) }}">{{ key | day_label }}</a>{% if key == today_key %} <small class="muted">{{ key | au_date(true) }}</small>{% endif %}</h2>
     <ul class="card agenda-list">
       {% for e in events %}
       <li class="agenda-row {% if e.cancelled %}is-cancelled{% endif %}">
