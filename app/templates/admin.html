@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Admin{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><h1>Admin</h1><p class="muted">Accounts and access for this contract: sign-in names, links, expiry dates and who to ask.</p></div>
+  <div class="head-actions"><a class="btn btn-primary" href="{{ url_for('admin_page', new=1) }}#form">Add access</a></div>
+</header>
+<p class="callout callout-info admin-rule" role="note"><span><strong>No passwords or MFA codes here.</strong> Keep those in a password manager. The hub refuses to save anything that looks like one.</span></p>
+
+<div class="split {{ '' if edit or new else 'split-single' }}">
+  <div class="stack">
+    {% for a in rows %}
+    {% set i = info[a.id] %}
+    <section class="card account" id="account-{{ a.id }}">
+      <div class="card-head account-head">
+        <div>
+          <h2>{{ a.system }}</h2>
+          <p class="row-meta">
+            <span class="pill account-{{ a.status }}">{{ statuses[a.status] }}</span>
+            {% if a.valid_until %}<span class="{{ 'overdue' if i.days is not none and i.days <= 14 else 'muted' }}">{% if i.days is not none and i.days < 0 %}Ended {{ a.valid_until | au_date }}{% else %}Valid until {{ a.valid_until | au_date(true) }}{% if i.days is not none and i.days <= 30 %} ({{ i.days }} day{{ '' if i.days == 1 else 's' }}){% endif %}{% endif %}</span>{% endif %}
+          </p>
+        </div>
+        <a class="btn btn-sm" href="{{ url_for('admin_page', edit=a.id) }}#form">Edit</a>
+      </div>
+      <dl class="account-facts">
+        {% if a.sign_in %}<div><dt>Sign-in name</dt><dd><code>{{ a.sign_in }}</code> <button type="button" class="btn-link small" data-copy="{{ a.sign_in }}">Copy</button></dd></div>{% endif %}
+        {% if a.url %}<div><dt>Link</dt><dd><a href="{{ a.url }}" target="_blank" rel="noopener noreferrer">{{ a.url | replace('https://', '') | truncate(48, true) }}</a></dd></div>{% endif %}
+        {% if a.contact %}<div><dt>Help</dt><dd>{{ a.contact | markdown }}</dd></div>{% endif %}
+      </dl>
+      {% if a.notes %}<div class="prose account-notes">{{ a.notes | markdown }}</div>{% endif %}
+      {% if i.tasks %}
+      <h3 class="acc-sub">Steps</h3>
+      <ul class="account-steps">
+        {% for t in i.tasks %}
+        <li class="{{ 'is-done' if t.status == 'done' }}">
+          <form method="post" action="{{ url_for('task_status', tid=t.id) }}"><input type="hidden" name="status" value="{{ 'todo' if t.status == 'done' else 'done' }}">
+            <button class="check-btn {% if t.status == 'done' %}is-checked{% endif %}" aria-label="{{ 'Reopen' if t.status == 'done' else 'Complete' }} {{ t.title }}"></button></form>
+          <a href="{{ url_for('tasks', edit=t.id) }}#form">{{ t.title }}</a>
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </section>
+    {% else %}
+    <p class="card empty">Nothing here yet. Add the systems you need access to, like Microsoft 365, Jira or Figma.</p>
+    {% endfor %}
+  </div>
+
+  {% if edit or new %}
+  <section class="card side-form" id="form">
+    <div class="card-head"><h2>{{ 'Edit access' if edit else 'Add access' }}</h2><a href="{{ url_for('admin_page') }}">Cancel</a></div>
+    <form method="post" action="{{ url_for('admin_save') }}" class="stack">
+      {% if edit %}<input type="hidden" name="id" value="{{ edit.id }}">{% endif %}
+      <div class="field"><label for="a-sys">System</label><input id="a-sys" name="system" value="{{ edit.system if edit else '' }}" required placeholder="e.g. QBCC Jira"></div>
+      <div class="form-grid two">
+        <div class="field"><label for="a-status">Status</label>
+          <select id="a-status" name="status">{% for k, l in statuses.items() %}<option value="{{ k }}" {% if (edit.status if edit else 'pending') == k %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="a-until">Valid until</label><input id="a-until" type="date" name="valid_until" value="{{ edit.valid_until if edit else '' }}"></div>
+      </div>
+      <div class="field"><label for="a-sign">Sign-in name <span class="muted">(not a password)</span></label><input id="a-sign" name="sign_in" value="{{ edit.sign_in if edit else '' }}" autocomplete="off" spellcheck="false"></div>
+      <div class="field"><label for="a-url">Link</label><input id="a-url" type="url" name="url" value="{{ edit.url if edit else '' }}" placeholder="https://"></div>
+      <div class="field"><label for="a-contact">Who to ask for help</label><input id="a-contact" name="contact" value="{{ edit.contact if edit else '' }}" placeholder="e.g. QBCC IT Service Desk"></div>
+      <div class="field"><label for="a-notes">Notes <span class="muted">(<code>[[</code> to link)</span></label><textarea id="a-notes" name="notes" rows="6" data-wikilinks>{{ edit.notes if edit else '' }}</textarea>
+        <span class="hint">How to sign in, rules, gotchas. Add setup steps as tasks that link here with <code>[[{{ edit.system if edit else 'System name' }}]]</code>.</span></div>
+      <button class="btn btn-primary btn-block">Save</button>
+    </form>
+    {% if edit %}<form method="post" action="{{ url_for('admin_delete', aid=edit.id) }}" data-confirm="Remove {{ edit.system }} from Admin?"><button class="btn-link danger">Remove</button></form>{% endif %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

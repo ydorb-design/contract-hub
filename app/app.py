@@ -136,6 +136,9 @@ CREATE TABLE IF NOT EXISTS events (
   recurring INTEGER DEFAULT 0, cancelled INTEGER DEFAULT 0,
   note_id INTEGER REFERENCES notes(id) ON DELETE SET NULL, updated_at TEXT);
 CREATE INDEX IF NOT EXISTS idx_events_start ON events(start);
+CREATE TABLE IF NOT EXISTS accounts (
+  id INTEGER PRIMARY KEY, system TEXT NOT NULL, status TEXT DEFAULT 'pending', sign_in TEXT, url TEXT,
+  valid_until TEXT, contact TEXT, notes TEXT, created_at TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS inbox_files (
   id INTEGER PRIMARY KEY, path TEXT NOT NULL, sha TEXT NOT NULL, imported_at TEXT, summary TEXT, error TEXT,
   dismissed INTEGER DEFAULT 0, UNIQUE(path, sha));
@@ -324,6 +327,8 @@ def link_targets():
         targets = {}
         for r in db().execute("SELECT id, title FROM tasks"):
             targets[r["title"].strip().lower()] = ("task", r["id"], r["title"])
+        for r in db().execute("SELECT id, system FROM accounts"):
+            targets[r["system"].strip().lower()] = ("account", r["id"], r["system"])
         for r in db().execute("SELECT id, name FROM contacts"):
             targets[r["name"].strip().lower()] = ("contact", r["id"], r["name"])
         for r in db().execute("SELECT id, label FROM events WHERE label IS NOT NULL AND cancelled=0"):
@@ -342,6 +347,8 @@ def target_url(kind, tid):
         return url_for("contact_view", cid=tid)
     if kind == "meeting":
         return url_for("meeting_view", eid=tid)
+    if kind == "account":
+        return url_for("admin_page") + f"#account-{tid}"
     return url_for("tasks", edit=tid) + "#form"
 
 
@@ -423,6 +430,7 @@ def backlinks(title, exclude=None):
                for r in db().execute("SELECT id, title, body, kind FROM notes ORDER BY note_date DESC, id DESC")]
     sources += [("task", r["id"], r["title"], r["notes"], "Task") for r in db().execute("SELECT id, title, notes FROM tasks")]
     sources += [("contact", r["id"], r["name"], r["notes"], "Contact") for r in db().execute("SELECT id, name, notes FROM contacts")]
+    sources += [("account", r["id"], r["system"], r["notes"], "Access") for r in db().execute("SELECT id, system, notes FROM accounts")]
     for kind, sid, stitle, text, label in sources:
         if (kind, sid) == exclude or not text or "[[" not in text:
             continue
@@ -443,7 +451,7 @@ def rename_links(old, new):
     if not old or not new or old == new:
         return
     pat = re.compile(r"\[\[" + re.escape(old) + r"(?=(?:#[^\]|]*)?(?:\|[^\]]*)?\]\])", re.I)
-    for table, col in (("notes", "body"), ("tasks", "notes"), ("contacts", "notes")):
+    for table, col in (("notes", "body"), ("tasks", "notes"), ("contacts", "notes"), ("accounts", "notes")):
         for r in db().execute(f"SELECT id, {col} FROM {table} WHERE {col} LIKE ?", (f"%[[{old}%",)).fetchall():
             db().execute(f"UPDATE {table} SET {col}=? WHERE id=?", (pat.sub("[[" + new, r[col]), r["id"]))
 
@@ -451,8 +459,8 @@ def rename_links(old, new):
 @app.route("/api/link-targets")
 @login_required
 def api_link_targets():
-    labels = {"note": "Note", "contact": "Contact", "task": "Task", "meeting": "Meeting"}
-    items = sorted(link_targets().values(), key=lambda t: ({"note": 0, "contact": 1, "meeting": 2, "task": 3}[t[0]], t[2].lower()))
+    labels = {"note": "Note", "contact": "Contact", "task": "Task", "meeting": "Meeting", "account": "Access"}
+    items = sorted(link_targets().values(), key=lambda t: ({"note": 0, "contact": 1, "meeting": 2, "account": 3, "task": 4}[t[0]], t[2].lower()))
     return {"items": [{"title": t[2], "type": labels[t[0]]} for t in items]}
 
 
@@ -1315,6 +1323,9 @@ def search():
             "Meetings": [(url_for("meeting_view", eid=r["id"]), r["title"], f"{day_label(r['start'])}"
                           + ("" if r["all_day"] else f", {clock(r['start'])}"))
                          for r in q("SELECT * FROM events WHERE title LIKE ? OR location LIKE ? ORDER BY start DESC LIMIT 25", [like] * 2)],
+            "Admin": [(target_url("account", r["id"]), r["system"], ACCOUNT_STATUSES.get(r["status"], ""))
+                      for r in q("SELECT * FROM accounts WHERE system LIKE ? OR sign_in LIKE ? OR notes LIKE ? OR url LIKE ? "
+                                 "LIMIT 25", [like] * 4)],
             "Tags": [(url_for("tag_view", tag=t), "#" + t, f"{len(v)} item{'s' if len(v) != 1 else ''}")
                      for t, v in sorted(tag_index().items()) if qtext.lower().lstrip("#") in t][:25],
             "Tasks": [(target_url("task", r["id"]), r["title"], r["status"])
@@ -1419,6 +1430,21 @@ def import_starter(conn, overwrite_settings, data=None, update_notes=False):
                      (c["name"], c.get("role", ""), c.get("company", ""), c.get("email", ""), c.get("phone", ""),
                       c.get("notes", ""), stamp))
         counts["contacts"] += 1
+    for a in data.get("accounts", []):
+        if not a.get("system") or looks_secret(a.get("sign_in"), a.get("notes"), a.get("contact")):
+            continue
+        status = a.get("status") if a.get("status") in ACCOUNT_STATUSES else "pending"
+        if conn.execute("SELECT 1 FROM accounts WHERE system=?", (a["system"],)).fetchone():
+            if update_notes:
+                conn.execute("UPDATE accounts SET status=?, sign_in=?, url=?, valid_until=?, contact=?, notes=?, updated_at=? "
+                             "WHERE system=?", (status, a.get("sign_in", ""), a.get("url", ""), a.get("valid_until", ""),
+                                                a.get("contact", ""), a.get("notes", ""), stamp, a["system"]))
+                counts["updated"] += 1
+            continue
+        conn.execute("INSERT INTO accounts(system, status, sign_in, url, valid_until, contact, notes, created_at, updated_at) "
+                     "VALUES (?,?,?,?,?,?,?,?,?)", (a["system"], status, a.get("sign_in", ""), a.get("url", ""),
+                                                   a.get("valid_until", ""), a.get("contact", ""), a.get("notes", ""), stamp, stamp))
+        counts["accounts"] = counts.get("accounts", 0) + 1
     for l in data.get("links", []):
         if conn.execute("SELECT 1 FROM links WHERE url=?", (l["url"],)).fetchone():
             continue
@@ -1492,6 +1518,8 @@ def starter_import_route():
             msg += f" Linked {counts['matched']} note{'s' if counts['matched'] != 1 else ''} to calendar meetings."
         if counts["updated"]:
             msg += f" Updated {counts['updated']} existing item{'s' if counts['updated'] != 1 else ''}."
+        if counts.get("accounts"):
+            msg += f" Added {counts['accounts']} to Admin."
         if counts.get("removed"):
             msg += f" Replaced {counts['removed']} old task{'s' if counts['removed'] != 1 else ''}."
         flash(msg)
@@ -2132,6 +2160,8 @@ def export_handover():
                                                          ["name", "role", "company", "email", "phone", "notes"]))
         z.writestr("Work records/tasks.csv", csv_bytes(q("SELECT * FROM tasks ORDER BY id").fetchall(),
                                                       ["title", "status", "priority", "due_date", "completed_at", "notes"]))
+        z.writestr("Work records/access.csv", csv_bytes(q("SELECT * FROM accounts ORDER BY system").fetchall(),
+                                                       ["system", "status", "sign_in", "url", "valid_until", "contact", "notes"]))
         z.writestr("Work records/links.csv", csv_bytes(q("SELECT * FROM links ORDER BY title").fetchall(),
                                                       ["title", "url", "category", "notes"]))
         z.writestr("Work records/meetings.csv", csv_bytes(
@@ -2166,14 +2196,14 @@ def end_of_contract_delete():
         flash("Type DELETE to confirm. Nothing was deleted.", "error")
         return redirect(url_for("settings_page") + "#end")
     q = db().execute
-    counts = {t: q(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("notes", "contacts", "tasks", "links", "files", "events")}
+    counts = {t: q(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("notes", "contacts", "tasks", "links", "files", "events", "accounts")}
     for r in q("SELECT stored_name FROM files").fetchall():
         try:
             os.remove(os.path.join(UPLOAD_DIR, r["stored_name"]))
         except OSError:
             pass
     q("UPDATE events SET note_id=NULL")
-    for t in ("events", "notes", "contacts", "tasks", "links", "files"):
+    for t in ("events", "notes", "contacts", "tasks", "links", "files", "accounts"):
         q(f"DELETE FROM {t}")
     for k in ("ics_url", "ics_last_sync", "ics_last_status", "ics_last_ok", "tracker_url"):
         set_setting(k, "")
@@ -2193,15 +2223,84 @@ def end_of_contract_delete():
     conn.execute("VACUUM")
     conn.close()
     flash(f"Deleted {counts['notes']} notes, {counts['contacts']} contacts, {counts['tasks']} tasks, {counts['links']} links, "
-          f"{counts['files']} files and {counts['events']} meetings. The inbox is paused. Also delete any backup zips, "
+          f"{counts['files']} files, {counts['accounts']} access records and {counts['events']} meetings. The inbox is paused. Also delete any backup zips, "
           "Unraid appdata backups made before today, and the inbox repo on GitHub.")
     return redirect(url_for("settings_page") + "#end")
+
+
+# ---------------------------------------------------------------- admin: accounts and access
+
+ACCOUNT_STATUSES = {"active": "Active", "setup": "Setting up", "pending": "Requested", "expired": "Ended"}
+# Refuse anything that looks like a stored secret. Sign-in names are fine; passwords and codes are not.
+SECRET_RE = re.compile(r"\b(pass(?:word|wd|code|phrase)?|pwd|pin|mfa code|one[- ]time code|otp|secret|recovery code)\b\s*[:=]\s*\S+", re.I)
+
+
+def looks_secret(*texts):
+    return any(SECRET_RE.search(t or "") for t in texts)
+
+
+@app.route("/admin")
+@login_required
+def admin_page():
+    rows = db().execute("SELECT * FROM accounts ORDER BY CASE status WHEN 'setup' THEN 0 WHEN 'active' THEN 1 "
+                        "WHEN 'pending' THEN 2 ELSE 3 END, system").fetchall()
+    edit_id = request.args.get("edit", type=int)
+    edit = db().execute("SELECT * FROM accounts WHERE id=?", (edit_id,)).fetchone() if edit_id else None
+    t = today()
+    info = {}
+    for r in rows:
+        d = parse_date(r["valid_until"])
+        info[r["id"]] = {"days": (d - t).days if d else None,
+                         "tasks": db().execute("SELECT * FROM tasks WHERE notes LIKE ? ORDER BY status='done', due_date, id",
+                                               (f"%[[{r['system']}%",)).fetchall(),
+                         "mentions": backlinks(r["system"], exclude=("account", r["id"]))}
+    return render_template("admin.html", rows=rows, edit=edit, statuses=ACCOUNT_STATUSES, info=info,
+                           new=request.args.get("new") == "1")
+
+
+@app.route("/admin/save", methods=["POST"])
+@login_required
+def admin_save():
+    f = request.form
+    data = {k: f.get(k, "").strip() for k in ("system", "status", "sign_in", "url", "valid_until", "contact", "notes")}
+    aid = f.get("id", type=int)
+    if not data["system"]:
+        flash("Give it a name, e.g. QBCC Jira.", "error")
+        return redirect(url_for("admin_page", new=1) + "#form")
+    if looks_secret(data["sign_in"], data["notes"], data["contact"]):
+        flash("That looks like a password or code. Keep those in a password manager, not here. Nothing was saved.", "error")
+        return redirect(url_for("admin_page", edit=aid) + "#form" if aid else url_for("admin_page", new=1) + "#form")
+    data["status"] = data["status"] if data["status"] in ACCOUNT_STATUSES else "pending"
+    d = parse_date(data["valid_until"])
+    data["valid_until"] = d.isoformat() if d else ""
+    data["t"] = now().isoformat()
+    if aid:
+        prev = db().execute("SELECT system FROM accounts WHERE id=?", (aid,)).fetchone()
+        if prev:
+            rename_links(prev["system"], data["system"])
+        db().execute("UPDATE accounts SET system=:system, status=:status, sign_in=:sign_in, url=:url, valid_until=:valid_until, "
+                     "contact=:contact, notes=:notes, updated_at=:t WHERE id=:id", {**data, "id": aid})
+    else:
+        aid = db().execute("INSERT INTO accounts(system, status, sign_in, url, valid_until, contact, notes, created_at, updated_at) "
+                           "VALUES (:system,:status,:sign_in,:url,:valid_until,:contact,:notes,:t,:t)", data).lastrowid
+    db().commit()
+    flash("Saved.")
+    return redirect(url_for("admin_page") + f"#account-{aid}")
+
+
+@app.route("/admin/<int:aid>/delete", methods=["POST"])
+@login_required
+def admin_delete(aid):
+    db().execute("DELETE FROM accounts WHERE id=?", (aid,))
+    db().commit()
+    flash("Removed.")
+    return redirect(url_for("admin_page"))
 
 
 # ---------------------------------------------------------------- GitHub inbox
 
 def summarise_counts(c):
-    parts = [f"{c[k]} {k[:-1] if c[k] == 1 else k}" for k in ("notes", "contacts", "tasks", "links") if c.get(k)]
+    parts = [f"{c[k]} {k[:-1] if c[k] == 1 else k}" for k in ("notes", "contacts", "tasks", "links", "accounts") if c.get(k)]
     if c.get("updated"):
         parts.append(f"{c['updated']} updated")
     if c.get("matched"):
@@ -2293,7 +2392,7 @@ def inbox_notice():
     rows = db().execute("SELECT * FROM inbox_files WHERE dismissed=0 ORDER BY id").fetchall()
     if not rows:
         return None
-    total = {"notes": 0, "contacts": 0, "tasks": 0, "links": 0, "updated": 0, "matched": 0, "removed": 0}
+    total = {"notes": 0, "contacts": 0, "tasks": 0, "links": 0, "accounts": 0, "updated": 0, "matched": 0, "removed": 0}
     names, errors = [], []
     for r in rows:
         name = r["path"].rsplit("/", 1)[-1]
@@ -2371,6 +2470,9 @@ def api_graph():
         link_text(src, r["notes"])
     for r in db().execute("SELECT id, name, notes, role FROM contacts"):
         src = node("contact", r["id"], r["name"], r["role"] or "")
+        link_text(src, r["notes"])
+    for r in db().execute("SELECT id, system, notes, status FROM accounts"):
+        src = node("account", r["id"], r["system"], "Access")
         link_text(src, r["notes"])
     for r in db().execute("SELECT id, label, title, note_id FROM events WHERE cancelled=0 AND note_id IS NOT NULL"):
         src = node("meeting", r["id"], r["label"] or r["title"], "Meeting")

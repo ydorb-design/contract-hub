@@ -19,6 +19,7 @@
   ('contacts', 'Contacts', url_for('simple_list', kind='contacts')),
   ('links', 'Links', url_for('simple_list', kind='links')),
   ('files', 'Files', url_for('files')),
+  ('admin_page', 'Admin', url_for('admin_page')),
 ] %}
 {% set section = (request.view_args or {}).get('kind') if request.endpoint in ('simple_list',) else request.endpoint %}
 <div class="shell">
