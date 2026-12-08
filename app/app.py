@@ -1394,6 +1394,7 @@ def import_starter(conn, overwrite_settings, data=None, update_notes=False):
             data = json.load(fh)
     if not isinstance(data, dict):
         raise ValueError("Starter file must be a JSON object")
+    update_notes = update_notes or bool(data.get("update_existing"))
     stamp = now().isoformat()
     counts = {"notes": 0, "contacts": 0, "links": 0, "tasks": 0, "updated": 0, "matched": 0}
     for k, v in data.get("settings", {}).items():
@@ -1463,6 +1464,10 @@ def import_starter(conn, overwrite_settings, data=None, update_notes=False):
                       t.get("notes", ""), t.get("repeat", "") if t.get("repeat", "") in REPEATS else "",
                       t.get("repeat_until", ""), stamp))
         counts["tasks"] += 1
+    # Mark existing tasks done: {"complete_tasks": ["Title", ...]}
+    for title in data.get("complete_tasks", []):
+        if conn.execute("UPDATE tasks SET status='done', completed_at=? WHERE title=? AND status != 'done'", (stamp, title)).rowcount:
+            counts["updated"] += 1
     # Swap old tasks for a new one: {"replace_tasks": [{"old": ["Title A", ...], "new": "Title B"}]}.
     # Old tasks that aren't done are deleted, and [[links]] to them now point to the new task.
     for rep in data.get("replace_tasks", []):
