@@ -1010,6 +1010,18 @@ def note_view(nid):
                            mentions=backlinks(row["title"], exclude=("note", nid)))
 
 
+@app.route("/notes/<int:nid>/pin", methods=["POST"])
+@login_required
+def note_pin(nid):
+    row = db().execute("SELECT pinned FROM notes WHERE id=?", (nid,)).fetchone() or abort(404)
+    db().execute("UPDATE notes SET pinned=?, updated_at=? WHERE id=?", (0 if row["pinned"] else 1, now().isoformat(), nid))
+    db().commit()
+    nxt = request.form.get("next", "")
+    if not nxt.startswith("/") or nxt.startswith("//"):
+        nxt = url_for("note_view", nid=nid)
+    return redirect(nxt)
+
+
 @app.route("/notes/<int:nid>/delete", methods=["POST"])
 @login_required
 def note_delete(nid):

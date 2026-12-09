@@ -866,3 +866,9 @@ body.is-board-dragging, body.is-board-dragging * { cursor: grabbing !important; 
 .podcast-card .steps-list { margin: 0; }
 .podcast-card .btn-link { font-size: 13px; }
 @media (prefers-color-scheme: dark) { .speed .btn[aria-pressed="true"] { color: #0b1f1c; } }
+
+/* Pin toggle in notes list */
+.pin-form { margin: 0; display: inline-flex; }
+.pin-btn { border: 0; cursor: pointer; font: inherit; font-size: 11px; font-weight: 600; line-height: 1.6; min-height: 24px; }
+.pin-btn:hover, .pin-btn:focus-visible { filter: brightness(0.95); text-decoration: line-through; }
+.pin-btn span { margin-left: 2px; }
