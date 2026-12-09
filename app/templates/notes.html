@@ -40,7 +40,7 @@
           {% for t in (n.tags or '').split(',') if t.strip() %}<a class="pill pill-tag" href="{{ url_for('tag_view', tag=t | tag_slug) }}">#{{ t | tag_slug }}</a>{% endfor %}
         </span>
       </div>
-      {% if n.pinned %}<span class="pin">Pinned</span>{% endif %}
+      {% if n.pinned %}<form method="post" action="{{ url_for('note_pin', nid=n.id) }}" class="pin-form"><input type="hidden" name="next" value="{{ request.full_path }}"><button class="pin pin-btn" title="Unpin “{{ n.title }}”" aria-label="Unpin {{ n.title }}">Pinned <span aria-hidden="true">×</span></button></form>{% endif %}
     </li>
     {% endfor %}
   </ul>

@@ -24,6 +24,7 @@
     <form method="post" action="{{ url_for('note_actions', nid=n.id) }}"><button class="btn">Send actions to tasks</button></form>
     {% endif %}
     {% if n.kind == 'meeting' %}<a class="btn" href="{{ url_for('transcript_import', note=n.id) }}">Add transcript</a>{% endif %}
+    <form method="post" action="{{ url_for('note_pin', nid=n.id) }}"><button class="btn" aria-pressed="{{ 'true' if n.pinned else 'false' }}">{{ 'Unpin' if n.pinned else 'Pin to top' }}</button></form>
     <a class="btn btn-primary" href="{{ url_for('note_edit', nid=n.id) }}">Edit</a>
   </div>
 </header>
