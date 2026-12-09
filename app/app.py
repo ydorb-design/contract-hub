@@ -91,6 +91,14 @@ DEFAULT_SETTINGS = {
     "tracker_time": "12:00",
     "tracker_url": "",
     "tracker_done_week": "",
+    "focus_task_id": "",
+    "focus_skip": "",
+    "focus_end": "",
+    "focus_minutes": "25",
+    "focus_logs": "",
+    "nudges_on": "1",
+    "nudge_meeting_minutes": "5",
+    "nudge_tracker_times": "10:30, 11:30",
     "nri_data_deleted": "",
     "inbox_last_check": "",
     "inbox_status": "",
@@ -161,6 +169,12 @@ CREATE TABLE IF NOT EXISTS stickies (
   kind TEXT DEFAULT 'sticky', body TEXT, color TEXT DEFAULT 'yellow', x INTEGER DEFAULT 0, y INTEGER DEFAULT 0,
   z INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT);
 CREATE INDEX IF NOT EXISTS idx_stickies_board ON stickies(board_id);
+CREATE TABLE IF NOT EXISTS task_steps (
+  id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, title TEXT NOT NULL,
+  done INTEGER DEFAULT 0, sort INTEGER DEFAULT 0, created_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_steps_task ON task_steps(task_id);
+CREATE TABLE IF NOT EXISTS captures (
+  id INTEGER PRIMARY KEY, body TEXT NOT NULL, created_at TEXT, done_at TEXT);
 CREATE TABLE IF NOT EXISTS audio_files (
   name TEXT PRIMARY KEY, sha TEXT, size INTEGER, synced_at TEXT);
 """
@@ -193,6 +207,8 @@ def init_db():
     for col in ("repeat", "repeat_until", "last_done"):
         if col not in tcols:
             conn.execute(f"ALTER TABLE tasks ADD COLUMN {col} TEXT DEFAULT ''")
+    if "tldr" not in {r[1] for r in conn.execute("PRAGMA table_info(notes)")}:
+        conn.execute("ALTER TABLE notes ADD COLUMN tldr TEXT DEFAULT ''")
     for k, v in DEFAULT_SETTINGS.items():
         conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (k, v))
     conn.execute("UPDATE settings SET value=? WHERE key='podcast_token' AND value=''", (new_podcast_token(),))
@@ -534,7 +550,7 @@ def inject_globals():
         started = datetime.fromisoformat(s["timer_start"])
         timer_elapsed = int((now() - started).total_seconds())
     return {"s": s, "timer_elapsed": timer_elapsed, "today_iso": today().isoformat(),
-            "auth_enabled": bool(APP_PASSWORD), "activity_list": activities()}
+            "auth_enabled": bool(APP_PASSWORD), "activity_list": activities(), "focus": focus_state()}
 
 
 # ---------------------------------------------------------------- auth
@@ -631,23 +647,13 @@ def timer_start():
 @app.route("/timer/stop", methods=["POST"])
 @login_required
 def timer_stop():
-    s = settings()
-    if s.get("timer_start"):
-        started = datetime.fromisoformat(s["timer_start"])
-        ended = now()
-        minutes = (ended - started).total_seconds() / 60
-        step = max(1, int(fnum(s.get("rounding_minutes"), 15)))
-        rounded = max(step, round(minutes / step) * step)
-        desc = request.form.get("description", s.get("timer_description", "")).strip()
-        db().execute(
-            "INSERT INTO time_entries(entry_date, start_time, end_time, hours, activity, description, billable, created_at) "
-            "VALUES (?,?,?,?,?,?,1,?)",
-            (started.date().isoformat(), started.strftime("%H:%M"), ended.strftime("%H:%M"),
-             round(rounded / 60, 2), s.get("timer_activity", ""), desc, now().isoformat()))
-        for k in ("timer_start", "timer_activity", "timer_description"):
-            set_setting(k, "")
+    step = max(1, int(fnum(settings().get("rounding_minutes"), 15)))
+    logged = stop_timer(request.form.get("description"))
+    if logged is not None:
+        if settings().get("focus_logs") == "1":
+            set_setting("focus_logs", "")
         db().commit()
-        flash(f"Logged {hm(rounded / 60)} (rounded to {step} min).")
+        flash(f"Logged {hm(logged)} (rounded to {step} min).")
     return redirect(request.referrer or url_for("timesheet"))
 
 
@@ -1002,14 +1008,15 @@ def note_edit(nid=None):
                 "title": f.get("title", "").strip() or "Untitled",
                 "note_date": (parse_date(f.get("note_date")) or today()).isoformat(),
                 "attendees": f.get("attendees", "").strip(), "tags": f.get("tags", "").strip(),
-                "body": f.get("body", ""), "pinned": 1 if f.get("pinned") else 0, "t": now().isoformat()}
+                "body": f.get("body", ""), "pinned": 1 if f.get("pinned") else 0, "t": now().isoformat(),
+                "tldr": "\n".join(ln.strip() for ln in f.get("tldr", "").splitlines() if ln.strip())}
         if nid:
             rename_links(row["title"], data["title"])
             db().execute("UPDATE notes SET kind=:kind, title=:title, note_date=:note_date, attendees=:attendees, "
-                         "tags=:tags, body=:body, pinned=:pinned, updated_at=:t WHERE id=:id", {**data, "id": nid})
+                         "tags=:tags, body=:body, pinned=:pinned, tldr=:tldr, updated_at=:t WHERE id=:id", {**data, "id": nid})
         else:
-            nid = db().execute("INSERT INTO notes(kind, title, note_date, attendees, tags, body, pinned, created_at, updated_at) "
-                               "VALUES (:kind,:title,:note_date,:attendees,:tags,:body,:pinned,:t,:t)", data).lastrowid
+            nid = db().execute("INSERT INTO notes(kind, title, note_date, attendees, tags, body, pinned, tldr, created_at, updated_at) "
+                               "VALUES (:kind,:title,:note_date,:attendees,:tags,:body,:pinned,:tldr,:t,:t)", data).lastrowid
         db().commit()
         flash("Saved.")
         return redirect(url_for("note_view", nid=nid))
@@ -1036,7 +1043,9 @@ def note_view(nid):
         event_options = db().execute("SELECT * FROM events WHERE cancelled=0 AND note_id IS NULL AND substr(start,1,10)=? "
                                      "ORDER BY start", (row["note_date"],)).fetchall()
     sections = note_sections(row["body"])
-    return render_template("note_view.html", n=row, kinds=NOTE_KINDS, attendees=attendees, event=event,
+    tldr, tldr_auto = note_tldr(row)
+    words = len(re.findall(r"\w+", row["body"] or ""))
+    return render_template("note_view.html", tldr=tldr, tldr_auto=tldr_auto, words=words, n=row, kinds=NOTE_KINDS, attendees=attendees, event=event,
                            event_options=event_options, sections=sections, colours=STICKY_COLOURS,
                            board_count=sum(len(c["items"]) for c in sections),
                            boards_from=db().execute("SELECT id, title FROM boards WHERE note_id=? ORDER BY id", (nid,)).fetchall(),
@@ -1258,7 +1267,8 @@ def tasks():
     mentions = backlinks(edit["title"], exclude=("task", edit["id"])) if edit else []
     show_form = bool(edit) or request.args.get("new") == "1"
     return render_template("tasks.html", cols=cols, edit=edit, show_done=show_done, show_form=show_form, today=today().isoformat(), repeats=REPEATS,
-                           mentions=mentions)
+                           mentions=mentions, step_counts=step_counts(), steps=task_steps(edit["id"]) if edit else [],
+                           focus_id=settings().get("focus_task_id", ""))
 
 
 REPEATS = {"": "Doesn't repeat", "daily": "Every weekday", "weekly": "Every week", "fortnightly": "Every 2 weeks",
@@ -1427,9 +1437,11 @@ SETTINGS_GROUPS = [
                         ("timesheet_due", "Due details (shown on reminders)")]),
         ("Time", [("rounding_minutes", "Timer rounding (minutes)"), ("week_target_hours", "Weekly target hours"),
                   ("activities", "Activities (one per line)")])]),
-    ("reminders", "Reminders", "Weekly deliverable tracker reminder on the Overview", [
-        ("", [("tracker_day", "Tracker update day"), ("tracker_time", "Due by"),
-              ("tracker_url", "Link to the tracker (optional)")])]),
+    ("reminders", "Reminders", "Tracker reminder and gentle nudges before meetings", [
+        ("Deliverable tracker", [("tracker_day", "Tracker update day"), ("tracker_time", "Due by"),
+              ("tracker_url", "Link to the tracker (optional)")]),
+        ("Gentle nudges", [("nudges_on", "Nudges"), ("nudge_meeting_minutes", "Minutes before a meeting"),
+                           ("nudge_tracker_times", "Tracker nudges on the day (times, comma separated)")])]),
     ("tax", "Tax and holidays", "Tax-free threshold and public holidays", [
         ("", [("claims_tax_free_threshold", "Claiming the tax-free threshold from this job?"),
               ("public_holidays", "Public holidays (one per line)")])]),
@@ -1437,7 +1449,8 @@ SETTINGS_GROUPS = [
         ("", [("podcast_base_url", "Hub address for the podcast feed")])]),
 ]
 TEXTAREAS = {"activities", "public_holidays"}
-SELECTS = {"tracker_day": [("thu", "Thursday"), ("mon", "Monday"), ("tue", "Tuesday"), ("wed", "Wednesday"),
+SELECTS = {"nudges_on": [("1", "On"), ("0", "Off")],
+           "tracker_day": [("thu", "Thursday"), ("mon", "Monday"), ("tue", "Tuesday"), ("wed", "Wednesday"),
                            ("fri", "Friday"), ("off", "Off")],
            "pay_frequency": [("weekly", "Weekly"), ("fortnightly", "Fortnightly"), ("monthly", "Monthly")],
            "timesheet_due_day": [("fri", "Friday of the same week"), ("mon", "Monday after the week")],
@@ -1450,6 +1463,12 @@ SELECTS = {"tracker_day": [("thu", "Thursday"), ("mon", "Monday"), ("tue", "Tues
 # Personal starter content is never baked into the image. It's read from the data
 # folder (drop starter.json into appdata) or uploaded on the Settings page.
 STARTER_PATH = os.path.join(DATA_DIR, "starter.json")
+
+
+def tldr_text(v):
+    if isinstance(v, list):
+        v = "\n".join(str(x) for x in v)
+    return "\n".join(ln.strip().lstrip("-*• ").strip() for ln in (v or "").splitlines() if ln.strip())
 
 
 def import_starter(conn, overwrite_settings, data=None, update_notes=False):
@@ -1474,11 +1493,13 @@ def import_starter(conn, overwrite_settings, data=None, update_notes=False):
             if update_notes:
                 conn.execute("UPDATE notes SET body=?, updated_at=? WHERE title=?", (n.get("body", ""), stamp, n["title"]))
                 counts["updated"] += 1
+            if "tldr" in n:
+                conn.execute("UPDATE notes SET tldr=? WHERE title=?", (tldr_text(n["tldr"]), n["title"]))
             continue
-        conn.execute("INSERT INTO notes(kind, title, note_date, attendees, tags, body, pinned, created_at, updated_at) "
-                     "VALUES (?,?,?,?,?,?,?,?,?)",
+        conn.execute("INSERT INTO notes(kind, title, note_date, attendees, tags, body, pinned, tldr, created_at, updated_at) "
+                     "VALUES (?,?,?,?,?,?,?,?,?,?)",
                      (n.get("kind", "doc"), n["title"], n.get("note_date", today().isoformat()), n.get("attendees", ""),
-                      n.get("tags", ""), n.get("body", ""), 1 if n.get("pinned") else 0, stamp, stamp))
+                      n.get("tags", ""), n.get("body", ""), 1 if n.get("pinned") else 0, tldr_text(n.get("tldr")), stamp, stamp))
         counts["notes"] += 1
     for n in data.get("notes", []):
         m = n.get("calendar_match")
@@ -1540,16 +1561,21 @@ def import_starter(conn, overwrite_settings, data=None, update_notes=False):
                      (l["title"], l["url"], l.get("category", ""), l.get("notes", ""), stamp))
         counts["links"] += 1
     for t in data.get("tasks", []):
-        if conn.execute("SELECT 1 FROM tasks WHERE title=?", (t["title"],)).fetchone():
+        row = conn.execute("SELECT id FROM tasks WHERE title=?", (t["title"],)).fetchone()
+        if row:
             if update_notes and t.get("notes"):
                 conn.execute("UPDATE tasks SET notes=? WHERE title=?", (t["notes"], t["title"]))
                 counts["updated"] += 1
+            if t.get("steps") and not conn.execute("SELECT 1 FROM task_steps WHERE task_id=?", (row[0],)).fetchone():
+                add_steps(conn, row[0], [str(x) for x in t["steps"]])
             continue
         conn.execute("INSERT INTO tasks(title, status, priority, due_date, notes, repeat, repeat_until, created_at) "
                      "VALUES (?,?,?,?,?,?,?,?)",
                      (t["title"], t.get("status", "todo"), t.get("priority", "normal"), t.get("due_date", ""),
                       t.get("notes", ""), t.get("repeat", "") if t.get("repeat", "") in REPEATS else "",
                       t.get("repeat_until", ""), stamp))
+        if t.get("steps"):
+            add_steps(conn, conn.execute("SELECT last_insert_rowid()").fetchone()[0], [str(x) for x in t["steps"]])
         counts["tasks"] += 1
     # Audio briefings: {"briefings": [{"file": "01-x.mp3", "title": ..., "description": ..., "published": "YYYY-MM-DD",
     #   "duration": seconds, "series": ..., "sort": 1, "note": "Note title with the script"}]}
@@ -2104,7 +2130,10 @@ def day_view(day=None):
     entries = q("SELECT * FROM time_entries WHERE entry_date=? ORDER BY start_time, id", (iso,)).fetchall()
     daily = daily_note(d)
     pinned_msgs = q("SELECT * FROM messages WHERE pinned=1 ORDER BY COALESCE(NULLIF(received,''), substr(created_at,1,10)) DESC, id DESC").fetchall()
-    return render_template("day.html", pinned_msgs=pinned_msgs, d=d, iso=iso, meetings=meetings, day_notes=notes_, due=due, overdue=overdue,
+    captures = q("SELECT * FROM captures WHERE done_at IS NULL ORDER BY id DESC").fetchall()
+    open_tasks = q("SELECT id, title FROM tasks WHERE status != 'done' ORDER BY title").fetchall() if d == today() else []
+    return render_template("day.html", pinned_msgs=pinned_msgs, captures=captures, thing=next_thing() if d == today() else None,
+                           skipped=len(skipped_today()), open_tasks=open_tasks, d=d, iso=iso, meetings=meetings, day_notes=notes_, due=due, overdue=overdue,
                            doing=doing, completed=completed, entries=entries, daily=daily,
                            total=sum(e["hours"] for e in entries), is_today=d == today(), kinds=NOTE_KINDS,
                            prev=(d - timedelta(days=1)).isoformat(), next=(d + timedelta(days=1)).isoformat(),
@@ -2162,6 +2191,405 @@ def message_delete(mid):
     db().commit()
     flash("Message deleted.")
     return redirect(back_to(url_for("messages_page")))
+
+
+# ---------------------------------------------------------------- focus tools (one thing now, focus timer,
+# task steps, capture box, nudges, TL;DR)
+
+def wants_json():
+    return request.headers.get("X-Requested-With") == "fetch" or request.is_json
+
+
+def task_steps(tid):
+    return db().execute("SELECT * FROM task_steps WHERE task_id=? ORDER BY sort, id", (tid,)).fetchall()
+
+
+def step_counts():
+    """{task_id: (done, total)} for every task that has steps."""
+    return {r["task_id"]: (r["done"], r["total"]) for r in db().execute(
+        "SELECT task_id, SUM(done) AS done, COUNT(*) AS total FROM task_steps GROUP BY task_id")}
+
+
+def skipped_today():
+    raw = settings().get("focus_skip", "")
+    day, _, ids = raw.partition(":")
+    return {int(x) for x in ids.split(",") if x.isdigit()} if day == today().isoformat() else set()
+
+
+def next_thing():
+    """The one task to do next: the one you picked, else the most pressing open task."""
+    s_ = settings()
+    q = db().execute
+    t = None
+    if s_.get("focus_task_id", "").isdigit():
+        t = q("SELECT * FROM tasks WHERE id=? AND status != 'done'", (int(s_["focus_task_id"]),)).fetchone()
+    picked = t is not None
+    if not t:
+        skip = skipped_today()
+        iso = today().isoformat()
+        for r in q("SELECT * FROM tasks WHERE status != 'done' ORDER BY "
+                   "CASE WHEN due_date != '' AND due_date <= ? THEN 0 WHEN status='doing' THEN 1 "
+                   "WHEN priority='high' THEN 2 ELSE 3 END, "
+                   "CASE WHEN title LIKE 'Q: %' THEN 1 ELSE 0 END, "
+                   "CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, "
+                   "CASE WHEN due_date IS NULL OR due_date='' THEN 1 ELSE 0 END, due_date, id", (iso,)):
+            if r["id"] not in skip:
+                t = r
+                break
+    if not t:
+        return None
+    steps = task_steps(t["id"])
+    nxt = next((st for st in steps if not st["done"]), None)
+    return {"task": t, "picked": picked, "steps": steps, "step": nxt,
+            "done_steps": sum(1 for st in steps if st["done"]), "overdue": bool(t["due_date"] and t["due_date"] < today().isoformat())}
+
+
+def focus_state():
+    s_ = settings()
+    if not s_.get("focus_end"):
+        return None
+    try:
+        end = datetime.fromisoformat(s_["focus_end"])
+    except ValueError:
+        return None
+    t = db().execute("SELECT id, title FROM tasks WHERE id=?", (int(s_.get("focus_task_id") or 0),)).fetchone() \
+        if (s_.get("focus_task_id") or "").isdigit() else None
+    return {"end": s_["focus_end"], "left": int((end - now()).total_seconds()), "minutes": int(fnum(s_.get("focus_minutes"), 25)),
+            "task": t, "logging": s_.get("focus_logs") == "1"}
+
+
+@app.route("/focus/pick", methods=["POST"])
+@login_required
+def focus_pick():
+    tid = request.form.get("task_id", "")
+    set_setting("focus_task_id", tid if tid.isdigit() else "")
+    db().commit()
+    if tid:
+        flash("That's your one thing now. It's at the top of Today.")
+    return redirect(back_to(url_for("day_view")))
+
+
+@app.route("/focus/skip", methods=["POST"])
+@login_required
+def focus_skip():
+    tid = request.form.get("task_id", "")
+    if tid.isdigit():
+        ids = skipped_today() | {int(tid)}
+        set_setting("focus_skip", today().isoformat() + ":" + ",".join(str(i) for i in sorted(ids)))
+        if settings().get("focus_task_id") == tid:
+            set_setting("focus_task_id", "")
+        db().commit()
+    return redirect(back_to(url_for("day_view")) + "#one-thing")
+
+
+@app.route("/focus/unskip", methods=["POST"])
+@login_required
+def focus_unskip():
+    set_setting("focus_skip", "")
+    db().commit()
+    return redirect(back_to(url_for("day_view")) + "#one-thing")
+
+
+def start_timer(activity, description):
+    if settings().get("timer_start"):
+        return False
+    set_setting("timer_start", now().isoformat(timespec="seconds"))
+    set_setting("timer_activity", activity)
+    set_setting("timer_description", description)
+    return True
+
+
+def stop_timer(description=None):
+    """Log the running timer. Returns hours logged (rounded), or None."""
+    s = settings()
+    if not s.get("timer_start"):
+        return None
+    started = datetime.fromisoformat(s["timer_start"])
+    ended = now()
+    minutes = (ended - started).total_seconds() / 60
+    step = max(1, int(fnum(s.get("rounding_minutes"), 15)))
+    rounded = max(step, round(minutes / step) * step)
+    desc = (description if description is not None else s.get("timer_description", "")).strip()
+    db().execute(
+        "INSERT INTO time_entries(entry_date, start_time, end_time, hours, activity, description, billable, created_at) "
+        "VALUES (?,?,?,?,?,?,1,?)",
+        (started.date().isoformat(), started.strftime("%H:%M"), ended.strftime("%H:%M"),
+         round(rounded / 60, 2), s.get("timer_activity", ""), desc, now().isoformat()))
+    for k in ("timer_start", "timer_activity", "timer_description"):
+        set_setting(k, "")
+    return rounded / 60
+
+
+@app.route("/focus/start", methods=["POST"])
+@login_required
+def focus_start():
+    f = request.form
+    minutes = max(5, min(120, int(fnum(f.get("minutes"), 25))))
+    tid = f.get("task_id", "")
+    t = db().execute("SELECT * FROM tasks WHERE id=?", (int(tid),)).fetchone() if tid.isdigit() else None
+    set_setting("focus_task_id", str(t["id"]) if t else "")
+    set_setting("focus_minutes", str(minutes))
+    set_setting("focus_end", (now() + timedelta(minutes=minutes)).isoformat(timespec="seconds"))
+    logs = False
+    if f.get("log") == "1":
+        acts = activities()
+        logs = start_timer(acts[0] if acts else "", plain_links(t["title"]) if t else "Focus block")
+    set_setting("focus_logs", "1" if logs else "")
+    if t and t["status"] == "todo":
+        db().execute("UPDATE tasks SET status='doing' WHERE id=?", (t["id"],))
+    db().commit()
+    if wants_json():
+        return jsonify(focus_state())
+    return redirect(back_to(url_for("day_view")))
+
+
+@app.route("/focus/extend", methods=["POST"])
+@login_required
+def focus_extend():
+    st = focus_state()
+    if st:
+        base = max(now(), datetime.fromisoformat(st["end"]))
+        set_setting("focus_end", (base + timedelta(minutes=5)).isoformat(timespec="seconds"))
+        db().commit()
+    if wants_json():
+        return jsonify(focus_state())
+    return redirect(back_to(url_for("day_view")))
+
+
+@app.route("/focus/stop", methods=["POST"])
+@login_required
+def focus_stop():
+    s_ = settings()
+    logged = None
+    if s_.get("focus_logs") == "1" and request.form.get("log", "1") == "1":
+        logged = stop_timer()
+    for k in ("focus_end", "focus_logs"):
+        set_setting(k, "")
+    if request.form.get("done") == "1" and (s_.get("focus_task_id") or "").isdigit():
+        db().execute("UPDATE tasks SET status='done', completed_at=? WHERE id=? AND (repeat IS NULL OR repeat='')",
+                     (now().isoformat(), int(s_["focus_task_id"])))
+        set_setting("focus_task_id", "")
+    db().commit()
+    msg = "Focus block finished." + (f" Logged {hm(logged)}." if logged else "")
+    if wants_json():
+        return jsonify(ok=True, message=msg)
+    flash(msg)
+    return redirect(back_to(url_for("day_view")))
+
+
+# Task steps (break a task into small pieces)
+
+STEP_LINE_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.+)$")
+
+
+def add_steps(conn, tid, lines):
+    sort = (conn.execute("SELECT MAX(sort) FROM task_steps WHERE task_id=?", (tid,)).fetchone()[0] or 0)
+    n = 0
+    for line in lines:
+        m = STEP_LINE_RE.match(line)
+        text = (m.group(1) if m else line).strip()
+        if not text or looks_secret(text):
+            continue
+        sort += 1
+        conn.execute("INSERT INTO task_steps(task_id, title, done, sort, created_at) VALUES (?,?,0,?,?)",
+                     (tid, text[:300], sort, now().isoformat()))
+        n += 1
+    return n
+
+
+@app.route("/tasks/<int:tid>/steps", methods=["POST"])
+@login_required
+def steps_add(tid):
+    t = db().execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone() or abort(404)
+    if request.form.get("from_notes"):
+        lines = [ln for ln in (t["notes"] or "").splitlines() if STEP_LINE_RE.match(ln)]
+        n = add_steps(db(), tid, lines)
+        flash(f"Added {n} step{'s' if n != 1 else ''} from the notes." if n else "No bullet points in the notes to turn into steps.")
+    else:
+        add_steps(db(), tid, request.form.get("title", "").splitlines())
+    db().commit()
+    return redirect(back_to(url_for("tasks", edit=tid)) + "#steps")
+
+
+@app.route("/steps/<int:sid>/toggle", methods=["POST"])
+@login_required
+def step_toggle(sid):
+    st = db().execute("SELECT * FROM task_steps WHERE id=?", (sid,)).fetchone() or abort(404)
+    db().execute("UPDATE task_steps SET done=? WHERE id=?", (0 if st["done"] else 1, sid))
+    db().commit()
+    if wants_json():
+        steps = task_steps(st["task_id"])
+        return jsonify(done=not st["done"], done_steps=sum(1 for x in steps if x["done"]), total=len(steps))
+    return redirect(back_to(url_for("tasks", edit=st["task_id"])))
+
+
+@app.route("/steps/<int:sid>/delete", methods=["POST"])
+@login_required
+def step_delete(sid):
+    st = db().execute("SELECT * FROM task_steps WHERE id=?", (sid,)).fetchone() or abort(404)
+    db().execute("DELETE FROM task_steps WHERE id=?", (sid,))
+    db().commit()
+    return redirect(back_to(url_for("tasks", edit=st["task_id"])) + "#steps")
+
+
+# Capture box
+
+@app.route("/capture", methods=["POST"])
+@login_required
+def capture_save():
+    body = (request.form.get("body") or (request.get_json(silent=True) or {}).get("body") or "").strip()
+    err = None
+    if not body:
+        err = "Type something first."
+    elif looks_secret(body):
+        err = "That looks like a password or code, so it wasn't saved."
+    else:
+        db().execute("INSERT INTO captures(body, created_at) VALUES (?,?)", (body[:4000], now().isoformat()))
+        db().commit()
+    if wants_json():
+        return (jsonify(error=err), 400) if err else jsonify(ok=True, open=open_captures_count())
+    flash(err or "Captured. It's waiting on the Today page.", "error" if err else None)
+    return redirect(back_to(url_for("day_view")))
+
+
+def open_captures_count():
+    return db().execute("SELECT COUNT(*) FROM captures WHERE done_at IS NULL").fetchone()[0]
+
+
+def capture_row(cid):
+    return db().execute("SELECT * FROM captures WHERE id=?", (cid,)).fetchone() or abort(404)
+
+
+def split_capture(body):
+    lines = (body or "").strip().splitlines() or [""]
+    title = lines[0].strip()
+    rest = "\n".join(lines[1:]).strip()
+    if len(title) > 120:
+        title, rest = title[:117].rsplit(" ", 1)[0] + "…", body
+    return title or "Captured", rest
+
+
+@app.route("/capture/<int:cid>/task", methods=["POST"])
+@login_required
+def capture_to_task(cid):
+    c = capture_row(cid)
+    title, rest = split_capture(c["body"])
+    db().execute("INSERT INTO tasks(title, status, priority, due_date, notes, repeat, repeat_until, created_at) "
+                 "VALUES (?,'todo','normal','',?,'','',?)", (title, rest, now().isoformat()))
+    db().execute("UPDATE captures SET done_at=? WHERE id=?", (now().isoformat(), cid))
+    db().commit()
+    flash("Made it a task.")
+    return redirect(back_to(url_for("day_view")) + "#captured")
+
+
+@app.route("/capture/<int:cid>/note", methods=["POST"])
+@login_required
+def capture_to_note(cid):
+    c = capture_row(cid)
+    title, rest = split_capture(c["body"])
+    stamp = now().isoformat()
+    nid = db().execute("INSERT INTO notes(kind, title, note_date, attendees, tags, body, pinned, created_at, updated_at) "
+                       "VALUES ('note',?,?,'','',?,0,?,?)", (title, today().isoformat(), rest or c["body"], stamp, stamp)).lastrowid
+    db().execute("UPDATE captures SET done_at=? WHERE id=?", (stamp, cid))
+    db().commit()
+    return redirect(url_for("note_edit", nid=nid))
+
+
+@app.route("/capture/<int:cid>/done", methods=["POST"])
+@login_required
+def capture_done(cid):
+    capture_row(cid)
+    db().execute("UPDATE captures SET done_at=? WHERE id=?", (now().isoformat(), cid))
+    db().commit()
+    return redirect(back_to(url_for("day_view")) + "#captured")
+
+
+@app.route("/capture/<int:cid>/delete", methods=["POST"])
+@login_required
+def capture_delete(cid):
+    db().execute("DELETE FROM captures WHERE id=?", (cid,))
+    db().commit()
+    return redirect(back_to(url_for("day_view")) + "#captured")
+
+
+# Gentle nudges: the browser asks what's coming up and shows a quiet reminder at the right time.
+
+@app.route("/api/nudges")
+@login_required
+def api_nudges():
+    s_ = settings()
+    items = []
+    if s_.get("nudges_on", "1") == "1":
+        before = max(0, int(fnum(s_.get("nudge_meeting_minutes"), 5)))
+        iso = today().isoformat()
+        for e in db().execute("SELECT * FROM events WHERE substr(start,1,10)=? AND all_day=0 AND cancelled=0 ORDER BY start", (iso,)):
+            try:
+                start = datetime.fromisoformat(e["start"]).replace(tzinfo=TZ)
+            except ValueError:
+                continue
+            items.append({"id": f"meeting-{e['id']}-{e['start']}", "at": (start - timedelta(minutes=before)).isoformat(),
+                          "until": start.isoformat(), "kind": "meeting",
+                          "title": f"Coming up: {e['title']}",
+                          "body": f"Starts {clock(e['start'])}, ends {clock(e['end'])}" + (" · online" if e["online"] else ""),
+                          "url": url_for("meeting_view", eid=e["id"])})
+        tr = tracker_reminder()
+        if tr:
+            due = datetime.fromisoformat(tr["due"]).replace(tzinfo=TZ)
+            for t in (s_.get("nudge_tracker_times") or "").split(","):
+                t = t.strip()
+                if not re.fullmatch(r"\d{1,2}:\d{2}", t):
+                    continue
+                hh, mm = (int(x) for x in t.split(":"))
+                at = due.replace(hour=hh, minute=mm)
+                if at < due:
+                    left = int((due - at).total_seconds() // 60)
+                    items.append({"id": f"tracker-{tr['due']}-{t}", "at": at.isoformat(), "until": due.isoformat(), "kind": "tracker",
+                                  "title": "Deliverable tracker due " + ("in " + hm(left / 60) if left < 120 else "by " + clock(tr["due"])),
+                                  "body": "Update your rows, then mark it updated on the Overview.",
+                                  "url": tr["url"] or url_for("dashboard")})
+    return jsonify(now=now().isoformat(), items=items, focus=focus_state())
+
+
+# TL;DR: up to 3 short points at the top of a note.
+
+TLDR_SECTIONS = re.compile(r"^(tl;?dr|summary|key (points|takeaways|decisions)|decisions?|outcomes?|for me|what it means for me)\b", re.I)
+
+
+def trim_point(text, limit=170):
+    text = re.sub(r"\s+", " ", (text or "").strip())
+    text = re.sub(r"^(?:\[[ xX]\]\s+)", "", text)
+    if len(text) <= limit:
+        return text
+    cut = text[:limit].rsplit(" ", 1)[0]
+    # don't cut inside a [[link]]
+    if cut.count("[[") > cut.count("]]"):
+        cut = cut[:cut.rfind("[[")].rstrip()
+    return cut.rstrip(",;:") + "…"
+
+
+def note_tldr(row):
+    """(points, is_auto). Your own TL;DR wins; otherwise pick likely key lines."""
+    own = [ln.strip().lstrip("-*• ").strip() for ln in (row["tldr"] or "").splitlines() if ln.strip()] if "tldr" in row.keys() else []
+    if own:
+        return own[:3], False
+    secs = note_sections(row["body"])
+    if not secs:
+        return [], True
+    if len(secs) > 1 and not secs[0]["title"]:
+        secs = secs[1:]  # skip the untitled intro (often just who was there)
+    pts = []
+    for s in secs:
+        if TLDR_SECTIONS.match(s["title"] or ""):
+            pts += [trim_point(i["text"].splitlines()[0]) for i in s["items"]]
+    if len(pts) < 3:
+        for s in secs:
+            if s["items"] and not TLDR_SECTIONS.match(s["title"] or ""):
+                first = trim_point(s["items"][0]["text"].splitlines()[0])
+                if first not in pts:
+                    pts.append(first)
+            if len(pts) >= 3:
+                break
+    return [p for p in pts if p][:3], True
 
 
 # ---------------------------------------------------------------- boards (sticky notes)
@@ -2651,7 +3079,7 @@ def end_of_contract_delete():
     q("DELETE FROM audio_files")
     set_setting("podcast_token", new_podcast_token())
     q("UPDATE events SET note_id=NULL")
-    for t in ("stickies", "boards", "events", "notes", "contacts", "tasks", "links", "files", "accounts", "messages"):
+    for t in ("task_steps", "captures", "stickies", "boards", "events", "notes", "contacts", "tasks", "links", "files", "accounts", "messages"):
         q(f"DELETE FROM {t}")
     for k in ("ics_url", "ics_last_sync", "ics_last_status", "ics_last_ok", "tracker_url"):
         set_setting(k, "")

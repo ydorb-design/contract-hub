@@ -2,6 +2,7 @@
 {% block title %}{{ d.strftime('%a %-d %b') }}{% endblock %}
 {% block content %}
 {% from "_messages.html" import message_item, message_form %}
+{% from "_icons.html" import icon %}
 <header class="page-head">
   <div>
     <p class="eyebrow">{% if is_today %}Today{% else %}Daily page{% endif %}</p>
@@ -14,6 +15,61 @@
     <a class="btn" href="{{ url_for('day_view', day=next) }}" aria-label="Next day">→</a>
   </nav>
 </header>
+
+{% if is_today %}
+<section class="card one-thing" id="one-thing" aria-labelledby="one-h">
+  <div class="one-head"><p class="eyebrow" id="one-h">{{ icon('target', 16) }} One thing now</p>
+  {% if thing and thing.picked %}<span class="pill">You picked this</span>{% endif %}</div>
+  {% if thing %}{% set t = thing.task %}
+  <h2 class="one-title"><a href="{{ url_for('tasks', edit=t.id) }}#form">{{ t.title | plain_links }}</a></h2>
+  <p class="row-meta">
+    {% if thing.overdue %}<span class="overdue">Overdue, was due {{ t.due_date | au_date }}</span>{% elif t.due_date %}<span>Due {{ t.due_date | au_date }}</span>{% endif %}
+    {% if t.priority == 'high' %}<span class="pill pill-high">High</span>{% endif %}
+    {% if t.status == 'doing' %}<span>In progress</span>{% endif %}
+    {% if thing.steps %}<span>{{ thing.done_steps }} of {{ thing.steps | length }} steps done</span>{% endif %}
+  </p>
+  {% if thing.step %}
+  <form method="post" action="{{ url_for('step_toggle', sid=thing.step.id) }}" class="one-step">
+    <input type="hidden" name="next" value="{{ request.path }}#one-thing">
+    <button class="step-box" aria-label="Tick off: {{ thing.step.title }}"></button>
+    <span><span class="muted small">Next step</span><br>{{ thing.step.title | wikilinks_inline }}</span>
+  </form>
+  {% elif not thing.steps %}
+  <p class="small muted">Feels big? <a href="{{ url_for('tasks', edit=t.id) }}#steps">Break it into small steps</a>.</p>
+  {% endif %}
+  <div class="one-actions">
+    {% if focus and focus.task and focus.task.id == t.id %}
+      <span class="small"><strong data-focus-clock-inline>{{ (focus.left // 60) if focus.left > 0 else 0 }} min</strong> left in this focus block</span>
+    {% else %}
+    <form method="post" action="{{ url_for('focus_start') }}" class="focus-form">
+      <input type="hidden" name="task_id" value="{{ t.id }}">
+      <input type="hidden" name="next" value="{{ request.path }}">
+      <button class="btn btn-primary" name="minutes" value="25">Focus 25 min</button>
+      <button class="btn" name="minutes" value="50">50 min</button>
+      <label class="check small"><input type="checkbox" name="log" value="1" {% if timer_elapsed is none %}checked{% else %}disabled{% endif %}> Log the time{% if timer_elapsed is not none %} (timer already running){% endif %}</label>
+    </form>
+    {% endif %}
+    <span class="one-more">
+      <form method="post" action="{{ url_for('task_status', tid=t.id) }}"><input type="hidden" name="status" value="done"><button class="btn">Done</button></form>
+      <form method="post" action="{{ url_for('focus_skip') }}"><input type="hidden" name="task_id" value="{{ t.id }}"><input type="hidden" name="next" value="{{ request.path }}"><button class="btn">Not now</button></form>
+    </span>
+  </div>
+  <details class="one-pick">
+    <summary class="small">Pick a different one</summary>
+    <form method="post" action="{{ url_for('focus_pick') }}" class="form-inline">
+      <input type="hidden" name="next" value="{{ request.path }}#one-thing">
+      <label class="sr-only" for="pick-task">Task</label>
+      <select id="pick-task" name="task_id">{% for o in open_tasks %}<option value="{{ o.id }}" {% if o.id == t.id %}selected{% endif %}>{{ o.title | plain_links | truncate(80) }}</option>{% endfor %}</select>
+      <button class="btn btn-sm">Make it my one thing</button>
+    </form>
+    {% if thing.picked %}<form method="post" action="{{ url_for('focus_pick') }}"><input type="hidden" name="next" value="{{ request.path }}"><input type="hidden" name="task_id" value=""><button class="btn-link small">Let the hub choose again</button></form>{% endif %}
+  </details>
+  {% else %}
+  <p class="one-title">Nothing waiting. Enjoy it.</p>
+  {% endif %}
+  {% if skipped %}<form method="post" action="{{ url_for('focus_unskip') }}"><input type="hidden" name="next" value="{{ request.path }}"><button class="btn-link small">Bring back {{ skipped }} skipped task{{ 's' if skipped != 1 }}</button></form>{% endif %}
+</section>
+{% endif %}
 
 <div class="detail-grid">
   <div class="stack">
@@ -58,6 +114,26 @@
   </div>
 
   <div class="stack">
+    {% if is_today or captures %}
+    <section class="card capture-card" id="captured">
+      <div class="card-head"><h2>Captured{% if captures %} <span class="count">{{ captures | length }}</span>{% endif %}</h2><button type="button" class="btn-link small" data-capture-open>Capture</button></div>
+      {% if captures %}
+      <ul class="list capture-list" data-limit="5">
+        {% for c in captures %}
+        <li class="list-row">
+          <div class="grow"><span class="capture-text">{{ c.body | wikilinks_inline }}</span><span class="row-meta">{{ c.created_at[11:16] if c.created_at[:10] == today_iso else c.created_at[:10] | au_date }}</span></div>
+          <span class="capture-acts">
+            <form method="post" action="{{ url_for('capture_to_task', cid=c.id) }}"><input type="hidden" name="next" value="{{ request.path }}"><button class="btn btn-sm">Task</button></form>
+            <form method="post" action="{{ url_for('capture_to_note', cid=c.id) }}"><button class="btn btn-sm">Note</button></form>
+            <form method="post" action="{{ url_for('capture_done', cid=c.id) }}"><input type="hidden" name="next" value="{{ request.path }}"><button class="btn btn-sm" aria-label="Done with: {{ c.body | plain_links | truncate(40) }}">Done</button></form>
+          </span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}<p class="hint">Press <kbd>C</kbd> anywhere to jot something down without losing your place.</p>{% endif %}
+    </section>
+    {% endif %}
+
     <section class="card msg-card" id="pinned">
       <div class="card-head"><h2>Pinned messages{% if pinned_msgs %} <span class="count">{{ pinned_msgs | length }}</span>{% endif %}</h2><a href="{{ url_for('messages_page') }}">All</a></div>
       {% if pinned_msgs %}
@@ -67,7 +143,9 @@
     </section>
 
     <section class="card">
-      <div class="card-head"><h2>Tasks</h2><a href="{{ url_for('tasks') }}">All tasks</a></div>
+      {% set task_total = overdue | length + due | length + doing | length %}
+      {% if is_today %}<details class="tasks-fold"><summary class="card-head"><h2>Everything else <span class="count">{{ task_total }}</span></h2><span class="small muted">Show</span></summary>{% else %}
+      <div class="card-head"><h2>Tasks</h2><a href="{{ url_for('tasks') }}">All tasks</a></div>{% endif %}
       {% set groups = [('Overdue', overdue), ('Due', due), ('In progress', doing), ('Done', completed)] %}
       {% set ns = namespace(any=false) %}
       {% for label, rows in groups if rows %}{% set ns.any = true %}
@@ -79,6 +157,7 @@
       </ul>
       {% endfor %}
       {% if not ns.any %}<p class="empty">Nothing due.</p>{% endif %}
+      {% if is_today %}<p class="small"><a href="{{ url_for('tasks') }}">All tasks</a></p></details>{% endif %}
     </section>
 
     <section class="card">

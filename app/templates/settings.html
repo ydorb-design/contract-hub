@@ -32,18 +32,25 @@
       <div class="field"><label for="s-{{ key }}">{{ label }}</label>
         <input id="s-{{ key }}" name="{{ key }}" value="{{ s[key] }}"
           {% if key in ('hourly_rate', 'rounding_minutes', 'week_target_hours', 'super_rate') %}type="number" step="any" min="0" inputmode="decimal"{% endif %}
-          {% if key in ('contract_start', 'contract_end', 'pay_period_start') %}type="date"{% endif %}{% if key == 'tracker_time' %}type="time"{% endif %}{% if key == 'tracker_url' %}type="url" placeholder="https://…sharepoint.com/…"{% endif %}{% if key == 'podcast_base_url' %}type="url" placeholder="http://192.168.1.10:7091"{% endif %}>
+          {% if key in ('contract_start', 'contract_end', 'pay_period_start') %}type="date"{% endif %}{% if key == 'tracker_time' %}type="time"{% endif %}{% if key == 'nudge_meeting_minutes' %}type="number" min="0" max="60"{% endif %}{% if key == 'tracker_url' %}type="url" placeholder="https://…sharepoint.com/…"{% endif %}{% if key == 'podcast_base_url' %}type="url" placeholder="http://192.168.1.10:7091"{% endif %}>
         {% if key == 'podcast_base_url' %}<span class="hint">Leave blank to use the address you open the hub with. Set it if your phone reaches the hub another way, e.g. a Tailscale address. The feed itself is on the Listen page.</span>{% endif %}
         {% if key == 'tracker_time' %}<span class="hint">A reminder shows on the Overview that morning until you mark it updated.</span>{% endif %}
         {% if key == 'pay_period_start' %}<span class="hint">Any start date of a past pay period (check a payslip). Blank uses the contract start.</span>{% endif %}
         {% if key == 'super_rate' %}<span class="hint">12% is the Super Guarantee rate from 1 July 2025.</span>{% endif %}
         {% if key == 'hourly_rate' %}<span class="hint">For a day rate, divide by the hours in a day (e.g. $880 ÷ 8 = $110).</span>{% endif %}
-        {% if key == 'timesheet_due' %}<span class="hint">Shown on reminders, e.g. "Friday 12pm".</span>{% endif %}</div>
+        {% if key == 'timesheet_due' %}<span class="hint">Shown on reminders, e.g. "Friday 12pm".</span>{% endif %}
+        {% if key == 'nudge_tracker_times' %}<span class="hint">Only on tracker day, until you mark it updated.</span>{% endif %}
+        {% if key == 'nudge_meeting_minutes' %}<span class="hint">From your synced calendar. Set 0 to be nudged as it starts.</span>{% endif %}</div>
       {% endif %}
       {% if key == 'claims_tax_free_threshold' %}<p class="hint span-2">Only used for the estimated tax in the income API. Payslips you enter always win.</p>{% endif %}
       {% endfor %}
     </div>
     {% endfor %}
+    {% if id == 'reminders' %}
+    <div class="notify-row"><p class="hint">Nudges show inside the hub. Desktop alerts also reach you when the hub tab is in the background.</p>
+      <button type="button" class="btn btn-sm" data-notify-enable>Turn on desktop alerts</button> <span class="small muted" data-notify-status></span>
+      <button type="button" class="btn-link small" data-nudge-test>Send a test nudge</button></div>
+    {% endif %}
     <div class="acc-actions"><button class="btn btn-primary">Save {{ title | lower }}</button></div>
   </form>
   {% endcall %}
