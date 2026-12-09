@@ -2,7 +2,7 @@
 <section class="{{ 'mentions-inline' if inline else 'card' }} mentions" aria-labelledby="mentions-h">
   <div class="card-head"><h2 id="mentions-h">Linked mentions <span class="count">{{ mentions | length }}</span></h2></div>
   {% if mentions %}
-  <ul class="mention-list">
+  <ul class="mention-list" data-limit="6">
     {% for m in mentions %}
     <li>
       <a class="mention-title" href="{{ m.url }}"><span class="type-dot type-{{ m.kind }}" aria-hidden="true"></span>{{ m.title }}</a>
