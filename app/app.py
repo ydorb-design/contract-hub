@@ -24,7 +24,7 @@ import transcript as transcript_mod
 import xml.etree.ElementTree as etree
 from markdown.extensions import Extension
 from markdown.inlinepatterns import InlineProcessor
-from flask import (Flask, Response, abort, flash, g, redirect, render_template,
+from flask import (Flask, Response, abort, flash, g, jsonify, redirect, render_template,
                    request, send_file, send_from_directory, session, url_for)
 from markupsafe import Markup
 from werkzeug.utils import secure_filename
@@ -153,6 +153,14 @@ CREATE TABLE IF NOT EXISTS briefings (
 CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY, body TEXT NOT NULL, sender TEXT, received TEXT, url TEXT,
   pinned INTEGER DEFAULT 1, created_at TEXT);
+CREATE TABLE IF NOT EXISTS boards (
+  id INTEGER PRIMARY KEY, title TEXT NOT NULL, note_id INTEGER REFERENCES notes(id) ON DELETE SET NULL,
+  created_at TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS stickies (
+  id INTEGER PRIMARY KEY, board_id INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+  kind TEXT DEFAULT 'sticky', body TEXT, color TEXT DEFAULT 'yellow', x INTEGER DEFAULT 0, y INTEGER DEFAULT 0,
+  z INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_stickies_board ON stickies(board_id);
 CREATE TABLE IF NOT EXISTS audio_files (
   name TEXT PRIMARY KEY, sha TEXT, size INTEGER, synced_at TEXT);
 """
@@ -344,6 +352,8 @@ def link_targets():
     """Every linkable item, keyed by lower-case title. Notes win over contacts, contacts over tasks."""
     if "link_targets" not in g:
         targets = {}
+        for r in db().execute("SELECT id, title FROM boards"):
+            targets[r["title"].strip().lower()] = ("board", r["id"], r["title"])
         for r in db().execute("SELECT id, title FROM tasks"):
             targets[r["title"].strip().lower()] = ("task", r["id"], r["title"])
         for r in db().execute("SELECT id, system FROM accounts"):
@@ -368,6 +378,8 @@ def target_url(kind, tid):
         return url_for("meeting_view", eid=tid)
     if kind == "account":
         return url_for("admin_page") + f"#account-{tid}"
+    if kind == "board":
+        return url_for("board_view", bid=tid)
     return url_for("tasks", edit=tid) + "#form"
 
 
@@ -450,6 +462,8 @@ def backlinks(title, exclude=None):
     sources += [("task", r["id"], r["title"], r["notes"], "Task") for r in db().execute("SELECT id, title, notes FROM tasks")]
     sources += [("contact", r["id"], r["name"], r["notes"], "Contact") for r in db().execute("SELECT id, name, notes FROM contacts")]
     sources += [("account", r["id"], r["system"], r["notes"], "Access") for r in db().execute("SELECT id, system, notes FROM accounts")]
+    sources += [("board", r["id"], r["title"], r["body"], "Board") for r in db().execute(
+        "SELECT b.id, b.title, group_concat(s.body, char(10)) AS body FROM boards b JOIN stickies s ON s.board_id=b.id GROUP BY b.id")]
     for kind, sid, stitle, text, label in sources:
         if (kind, sid) == exclude or not text or "[[" not in text:
             continue
@@ -470,7 +484,7 @@ def rename_links(old, new):
     if not old or not new or old == new:
         return
     pat = re.compile(r"\[\[" + re.escape(old) + r"(?=(?:#[^\]|]*)?(?:\|[^\]]*)?\]\])", re.I)
-    for table, col in (("notes", "body"), ("tasks", "notes"), ("contacts", "notes"), ("accounts", "notes")):
+    for table, col in (("notes", "body"), ("tasks", "notes"), ("contacts", "notes"), ("accounts", "notes"), ("stickies", "body")):
         for r in db().execute(f"SELECT id, {col} FROM {table} WHERE {col} LIKE ?", (f"%[[{old}%",)).fetchall():
             db().execute(f"UPDATE {table} SET {col}=? WHERE id=?", (pat.sub("[[" + new, r[col]), r["id"]))
 
@@ -478,8 +492,8 @@ def rename_links(old, new):
 @app.route("/api/link-targets")
 @login_required
 def api_link_targets():
-    labels = {"note": "Note", "contact": "Contact", "task": "Task", "meeting": "Meeting", "account": "Access"}
-    items = sorted(link_targets().values(), key=lambda t: ({"note": 0, "contact": 1, "meeting": 2, "account": 3, "task": 4}[t[0]], t[2].lower()))
+    labels = {"note": "Note", "contact": "Contact", "task": "Task", "meeting": "Meeting", "account": "Access", "board": "Board"}
+    items = sorted(link_targets().values(), key=lambda t: ({"note": 0, "contact": 1, "meeting": 2, "account": 3, "board": 4, "task": 5}[t[0]], t[2].lower()))
     return {"items": [{"title": t[2], "type": labels[t[0]]} for t in items]}
 
 
@@ -1021,8 +1035,11 @@ def note_view(nid):
     if not event and row["note_date"]:
         event_options = db().execute("SELECT * FROM events WHERE cancelled=0 AND note_id IS NULL AND substr(start,1,10)=? "
                                      "ORDER BY start", (row["note_date"],)).fetchall()
+    sections = note_sections(row["body"])
     return render_template("note_view.html", n=row, kinds=NOTE_KINDS, attendees=attendees, event=event,
-                           event_options=event_options,
+                           event_options=event_options, sections=sections, colours=STICKY_COLOURS,
+                           board_count=sum(len(c["items"]) for c in sections),
+                           boards_from=db().execute("SELECT id, title FROM boards WHERE note_id=? ORDER BY id", (nid,)).fetchall(),
                            mentions=backlinks(row["title"], exclude=("note", nid)))
 
 
@@ -1368,6 +1385,9 @@ def search():
             "Meetings": [(url_for("meeting_view", eid=r["id"]), r["title"], f"{day_label(r['start'])}"
                           + ("" if r["all_day"] else f", {clock(r['start'])}"))
                          for r in q("SELECT * FROM events WHERE title LIKE ? OR location LIKE ? ORDER BY start DESC LIMIT 25", [like] * 2)],
+            "Boards": [(url_for("board_view", bid=r["id"]), r["title"], "Board")
+                       for r in q("SELECT DISTINCT b.id, b.title FROM boards b LEFT JOIN stickies s ON s.board_id=b.id "
+                                  "WHERE b.title LIKE ? OR s.body LIKE ? LIMIT 25", [like] * 2)],
             "Admin": [(target_url("account", r["id"]), r["system"], ACCOUNT_STATUSES.get(r["status"], ""))
                       for r in q("SELECT * FROM accounts WHERE system LIKE ? OR sign_in LIKE ? OR notes LIKE ? OR url LIKE ? "
                                  "LIMIT 25", [like] * 4)],
@@ -1503,6 +1523,16 @@ def import_starter(conn, overwrite_settings, data=None, update_notes=False):
                      (body, m.get("sender", ""), m.get("date", "") or m.get("received", ""), safe_url(m.get("url", "")),
                       0 if m.get("pinned") is False else 1, stamp))
         counts["messages"] = counts.get("messages", 0) + 1
+    for b in data.get("boards", []):
+        title = (b.get("title") or "").strip()
+        if not title or conn.execute("SELECT 1 FROM boards WHERE lower(title)=lower(?)", (title,)).fetchone():
+            continue
+        items = list(b.get("stickies", [])) + layout_columns([
+            {"title": c.get("title", ""), "color": c.get("color"), "items": [str(i) for i in c.get("items", [])]}
+            for c in b.get("columns", [])])
+        note = conn.execute("SELECT id FROM notes WHERE lower(title)=lower(?)", (b.get("note") or "",)).fetchone()
+        insert_board(conn, title, items, note_id=note[0] if note else None)
+        counts["boards"] = counts.get("boards", 0) + 1
     for l in data.get("links", []):
         if conn.execute("SELECT 1 FROM links WHERE url=?", (l["url"],)).fetchone():
             continue
@@ -2134,6 +2164,256 @@ def message_delete(mid):
     return redirect(back_to(url_for("messages_page")))
 
 
+# ---------------------------------------------------------------- boards (sticky notes)
+
+STICKY_COLOURS = ["yellow", "orange", "pink", "green", "blue", "purple"]
+STICKY_W = 220
+LIST_ITEM_RE = re.compile(r"^(\s*)(?:[-*+]|\d+[.)])\s+(?:\[([ xX])\]\s+)?(.*)$")
+HEADING_RE = re.compile(r"^(#{1,3})\s+(.+?)\s*#*\s*$")
+
+
+def note_sections(body):
+    """Split a note into columns for board view: each heading starts a column, each top-level
+    list item or paragraph becomes a sticky. Returns [{"title", "level", "items": [{"text", "done"}]}]."""
+    sections, cur, block, in_fence = [], None, [], False
+
+    def column(title="", level=0):
+        col = {"title": title, "level": level, "items": []}
+        sections.append(col)
+        return col
+
+    def flush():
+        nonlocal block
+        text = "\n".join(block).strip("\n")
+        block = []
+        if not text.strip():
+            return
+        col = cur if cur is not None else (sections[0] if sections and not sections[0]["title"] else column())
+        m = LIST_ITEM_RE.match(text.splitlines()[0])
+        done = bool(m and m.group(2) and m.group(2).lower() == "x")
+        if m:
+            first = m.group(3)
+            rest = [ln[len(m.group(1)) + 2:] if ln.startswith(" ") else ln for ln in text.splitlines()[1:]]
+            text = "\n".join([first] + [r for r in rest])
+        col["items"].append({"text": text.strip(), "done": done, "task": bool(m and m.group(2) is not None)})
+
+    for line in (body or "").splitlines():
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+            block.append(line)
+            continue
+        if in_fence:
+            block.append(line)
+            continue
+        h = HEADING_RE.match(line)
+        if h:
+            flush()
+            cur = column(h.group(2).strip(), len(h.group(1)))
+            continue
+        if not line.strip():
+            if block and not LIST_ITEM_RE.match(block[0]):
+                flush()
+            continue
+        li = LIST_ITEM_RE.match(line)
+        if li and not li.group(1):
+            flush()
+        elif block and LIST_ITEM_RE.match(block[0]) is None and li is None and line.startswith(" "):
+            pass
+        block.append(line)
+    flush()
+    # A heading that only introduces sub-headings has no stickies: drop it so columns stay useful
+    return [s for s in sections if s["items"]]
+
+
+def sticky_height(text):
+    lines = sum(max(1, -(-len(ln) // 26)) for ln in (text or " ").splitlines())
+    return 44 + 20 * min(lines, 14)
+
+
+def layout_columns(columns):
+    """columns: [{"title", "color", "items": [text]}] -> list of sticky dicts with x/y."""
+    out, x = [], 40
+    for i, col in enumerate(columns):
+        colour = col.get("color") if col.get("color") in STICKY_COLOURS else STICKY_COLOURS[i % len(STICKY_COLOURS)]
+        y = 40
+        if col.get("title"):
+            out.append({"kind": "label", "body": col["title"], "color": colour, "x": x, "y": y})
+            y += 56
+        for text in col.get("items", []):
+            out.append({"kind": "sticky", "body": text, "color": colour, "x": x, "y": y})
+            y += sticky_height(text) + 16
+        x += STICKY_W + 40
+    return out
+
+
+app.add_template_filter(lambda t: Markup(sticky_html(t)), "sticky_html")
+
+
+def board_row(bid):
+    return db().execute("SELECT * FROM boards WHERE id=?", (bid,)).fetchone() or abort(404)
+
+
+def sticky_json(r):
+    return {"id": r["id"], "kind": r["kind"], "body": r["body"] or "", "color": r["color"], "x": r["x"], "y": r["y"],
+            "html": sticky_html(r["body"]) if r["kind"] != "label" else str(wikilinks_inline(r["body"] or ""))}
+
+
+def sticky_html(text):
+    m = re.match(r"^\[([ xX])\]\s+", text or "")
+    if not m:
+        return str(render_markdown(text or ""))
+    box = '<span class="sticky-check" aria-label="%s">%s</span> ' % (("Done", "\u2713") if m.group(1).lower() == "x" else ("To do", ""))
+    html = str(render_markdown(text[m.end():]))
+    return html.replace("<p>", "<p>" + box, 1) if html.startswith("<p>") else box + html
+
+
+def insert_board(conn, title, stickies, note_id=None):
+    stamp = now().isoformat()
+    cur = conn.execute("INSERT INTO boards(title, note_id, created_at, updated_at) VALUES (?,?,?,?)",
+                       (title, note_id, stamp, stamp))
+    bid = cur.lastrowid
+    for z, s in enumerate(stickies):
+        body = (s.get("body") or "").strip()
+        if not body or looks_secret(body):
+            continue
+        conn.execute("INSERT INTO stickies(board_id, kind, body, color, x, y, z, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                     (bid, "label" if s.get("kind") == "label" else "sticky", body,
+                      s.get("color") if s.get("color") in STICKY_COLOURS else "yellow",
+                      int(fnum(s.get("x")) or 0), int(fnum(s.get("y")) or 0), z, stamp, stamp))
+    return bid
+
+
+def unique_board_title(title):
+    base, i, t = title, 2, title
+    while db().execute("SELECT 1 FROM boards WHERE lower(title)=lower(?)", (t,)).fetchone():
+        t, i = f"{base} ({i})", i + 1
+    return t
+
+
+@app.route("/boards")
+@login_required
+def boards():
+    rows = db().execute("SELECT b.*, (SELECT COUNT(*) FROM stickies s WHERE s.board_id=b.id AND s.kind='sticky') AS n, "
+                        "n.title AS note_title FROM boards b LEFT JOIN notes n ON n.id=b.note_id "
+                        "ORDER BY b.updated_at DESC").fetchall()
+    previews = {}
+    for r in rows:
+        previews[r["id"]] = db().execute("SELECT color, body FROM stickies WHERE board_id=? AND kind='sticky' "
+                                         "ORDER BY y, x LIMIT 6", (r["id"],)).fetchall()
+    return render_template("boards.html", rows=rows, previews=previews)
+
+
+@app.route("/boards/new", methods=["POST"])
+@login_required
+def board_new():
+    title = request.form.get("title", "").strip() or "Untitled board"
+    bid = insert_board(db(), unique_board_title(title), [])
+    db().commit()
+    return redirect(url_for("board_view", bid=bid))
+
+
+@app.route("/boards/<int:bid>")
+@login_required
+def board_view(bid):
+    b = board_row(bid)
+    rows = db().execute("SELECT * FROM stickies WHERE board_id=? ORDER BY z, id", (bid,)).fetchall()
+    note = db().execute("SELECT id, title FROM notes WHERE id=?", (b["note_id"],)).fetchone() if b["note_id"] else None
+    return render_template("board_view.html", b=b, stickies=[sticky_json(r) for r in rows], colours=STICKY_COLOURS,
+                           note=note, mentions=backlinks(b["title"], exclude=("board", bid)))
+
+
+@app.route("/boards/<int:bid>/rename", methods=["POST"])
+@login_required
+def board_rename(bid):
+    b = board_row(bid)
+    title = request.form.get("title", "").strip()
+    if title and title != b["title"]:
+        if db().execute("SELECT 1 FROM boards WHERE lower(title)=lower(?) AND id<>?", (title, bid)).fetchone():
+            flash("Another board already has that name.", "error")
+        else:
+            db().execute("UPDATE boards SET title=?, updated_at=? WHERE id=?", (title, now().isoformat(), bid))
+            rename_links(b["title"], title)
+            db().commit()
+    return redirect(url_for("board_view", bid=bid))
+
+
+@app.route("/boards/<int:bid>/delete", methods=["POST"])
+@login_required
+def board_delete(bid):
+    board_row(bid)
+    db().execute("DELETE FROM stickies WHERE board_id=?", (bid,))
+    db().execute("DELETE FROM boards WHERE id=?", (bid,))
+    db().commit()
+    flash("Board deleted.")
+    return redirect(url_for("boards"))
+
+
+@app.route("/boards/<int:bid>/stickies", methods=["POST"])
+@login_required
+def sticky_add(bid):
+    board_row(bid)
+    d = request.get_json(silent=True) or {}
+    body = (d.get("body") or "").strip()
+    if looks_secret(body):
+        return jsonify(error="That looks like a password or code, so it wasn't saved."), 400
+    stamp = now().isoformat()
+    z = (db().execute("SELECT MAX(z) FROM stickies WHERE board_id=?", (bid,)).fetchone()[0] or 0) + 1
+    cur = db().execute("INSERT INTO stickies(board_id, kind, body, color, x, y, z, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                       (bid, "label" if d.get("kind") == "label" else "sticky", body,
+                        d.get("color") if d.get("color") in STICKY_COLOURS else "yellow",
+                        max(0, int(fnum(d.get("x")))), max(0, int(fnum(d.get("y")))), z, stamp, stamp))
+    db().execute("UPDATE boards SET updated_at=? WHERE id=?", (stamp, bid))
+    db().commit()
+    return jsonify(sticky_json(db().execute("SELECT * FROM stickies WHERE id=?", (cur.lastrowid,)).fetchone()))
+
+
+@app.route("/stickies/<int:sid>", methods=["POST"])
+@login_required
+def sticky_update(sid):
+    r = db().execute("SELECT * FROM stickies WHERE id=?", (sid,)).fetchone() or abort(404)
+    d = request.get_json(silent=True) or {}
+    fields = {}
+    if "body" in d:
+        body = (d.get("body") or "").strip()
+        if looks_secret(body):
+            return jsonify(error="That looks like a password or code, so it wasn't saved."), 400
+        fields["body"] = body
+    if d.get("color") in STICKY_COLOURS:
+        fields["color"] = d["color"]
+    for k in ("x", "y"):
+        if k in d:
+            fields[k] = max(0, min(20000, int(fnum(d.get(k)))))
+    if d.get("front"):
+        fields["z"] = (db().execute("SELECT MAX(z) FROM stickies WHERE board_id=?", (r["board_id"],)).fetchone()[0] or 0) + 1
+    if fields:
+        stamp = now().isoformat()
+        fields["updated_at"] = stamp
+        db().execute(f"UPDATE stickies SET {', '.join(k + '=?' for k in fields)} WHERE id=?", (*fields.values(), sid))
+        db().execute("UPDATE boards SET updated_at=? WHERE id=?", (stamp, r["board_id"]))
+        db().commit()
+    return jsonify(sticky_json(db().execute("SELECT * FROM stickies WHERE id=?", (sid,)).fetchone()))
+
+
+@app.route("/stickies/<int:sid>/delete", methods=["POST"])
+@login_required
+def sticky_delete(sid):
+    db().execute("DELETE FROM stickies WHERE id=?", (sid,))
+    db().commit()
+    return jsonify(ok=True)
+
+
+@app.route("/notes/<int:nid>/to-board", methods=["POST"])
+@login_required
+def note_to_board(nid):
+    n = db().execute("SELECT * FROM notes WHERE id=?", (nid,)).fetchone() or abort(404)
+    cols = [{"title": s["title"], "items": [("[x] " if i["done"] else "[ ] " if i["task"] else "") + i["text"] for i in s["items"]]}
+            for s in note_sections(n["body"])]
+    bid = insert_board(db(), unique_board_title(f"{n['title']} board"), layout_columns(cols), note_id=nid)
+    db().commit()
+    flash("Board made from this note. The note itself hasn't changed.")
+    return redirect(url_for("board_view", bid=bid))
+
+
 @app.route("/day/<day>/note", methods=["POST"])
 @login_required
 def day_note_save(day):
@@ -2312,6 +2592,14 @@ def export_handover():
                                                       ["title", "status", "priority", "due_date", "completed_at", "notes"]))
         z.writestr("Work records/access.csv", csv_bytes(q("SELECT * FROM accounts ORDER BY system").fetchall(),
                                                        ["system", "status", "sign_in", "url", "valid_until", "contact", "notes"]))
+        for b in q("SELECT * FROM boards ORDER BY title").fetchall():
+            lines = [f"# {b['title']}", ""]
+            for st in q("SELECT * FROM stickies WHERE board_id=? ORDER BY x, y", (b["id"],)):
+                if st["kind"] == "label":
+                    lines += ["", f"## {st['body']}", ""]
+                else:
+                    lines.append("- " + (st["body"] or "").replace("\n", "\n  "))
+            z.writestr(f"Boards/{safe_name(b['title'], 120)}.md", "\n".join(lines) + "\n")
         z.writestr("Work records/messages.csv", csv_bytes(q("SELECT received, sender, body, url FROM messages ORDER BY received, id").fetchall(),
                                                           ["received", "sender", "body", "url"]))
         z.writestr("Work records/links.csv", csv_bytes(q("SELECT * FROM links ORDER BY title").fetchall(),
@@ -2363,7 +2651,7 @@ def end_of_contract_delete():
     q("DELETE FROM audio_files")
     set_setting("podcast_token", new_podcast_token())
     q("UPDATE events SET note_id=NULL")
-    for t in ("events", "notes", "contacts", "tasks", "links", "files", "accounts", "messages"):
+    for t in ("stickies", "boards", "events", "notes", "contacts", "tasks", "links", "files", "accounts", "messages"):
         q(f"DELETE FROM {t}")
     for k in ("ics_url", "ics_last_sync", "ics_last_status", "ics_last_ok", "tracker_url"):
         set_setting(k, "")
@@ -2460,7 +2748,7 @@ def admin_delete(aid):
 # ---------------------------------------------------------------- GitHub inbox
 
 def summarise_counts(c):
-    parts = [f"{c[k]} {k[:-1] if c[k] == 1 else k}" for k in ("notes", "contacts", "tasks", "links", "accounts", "briefings", "messages") if c.get(k)]
+    parts = [f"{c[k]} {k[:-1] if c[k] == 1 else k}" for k in ("notes", "contacts", "tasks", "links", "accounts", "briefings", "messages", "boards") if c.get(k)]
     if c.get("updated"):
         parts.append(f"{c['updated']} updated")
     if c.get("matched"):
@@ -2587,7 +2875,7 @@ def inbox_notice():
     rows = db().execute("SELECT * FROM inbox_files WHERE dismissed=0 ORDER BY id").fetchall()
     if not rows:
         return None
-    total = {"notes": 0, "contacts": 0, "tasks": 0, "links": 0, "accounts": 0, "briefings": 0, "messages": 0, "updated": 0, "matched": 0, "removed": 0}
+    total = {"notes": 0, "contacts": 0, "tasks": 0, "links": 0, "accounts": 0, "briefings": 0, "messages": 0, "boards": 0, "updated": 0, "matched": 0, "removed": 0}
     names, errors = [], []
     for r in rows:
         name = r["path"].rsplit("/", 1)[-1]

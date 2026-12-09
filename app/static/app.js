@@ -92,7 +92,6 @@
 // [[ autocomplete for notes, tasks and contacts
 (function () {
   var fields = document.querySelectorAll('[data-wikilinks]');
-  if (!fields.length) return;
   var items = null, loading = null;
   var load = function () {
     if (items) return Promise.resolve(items);
@@ -117,7 +116,8 @@
     return { x: x, y: y - el.scrollTop };
   };
 
-  fields.forEach(function (el) {
+  var attach = function (el) {
+    if (el.dataset.wlBound) return; el.dataset.wlBound = '1';
     var namesMode = el.dataset.wikilinks === 'names';
     var wrap = document.createElement('div'); wrap.className = 'wl-wrap';
     el.parentNode.insertBefore(wrap, el); wrap.appendChild(el);
@@ -200,7 +200,9 @@
     menu.addEventListener('mousedown', function (e) {
       var li = e.target.closest('li'); if (li) { e.preventDefault(); pick(+li.dataset.i); }
     });
-  });
+  };
+  fields.forEach(attach);
+  window.hubAttachWikilinks = attach;
 })();
 
 // Settings accordions: remember which are open, open the one in the URL hash, expand/collapse all.
@@ -358,4 +360,23 @@ document.querySelectorAll("[data-copy]").forEach(function (btn) {
     });
   }, { rootMargin: "0px 0px -70% 0px" });
   heads.forEach(function (h) { io.observe(h); });
+})();
+
+// Note page: switch between Text and Board view (remembered across notes)
+(function () {
+  var btns = document.querySelectorAll("[data-note-view]");
+  var board = document.getElementById("note-board");
+  var text = document.querySelector(".note-layout");
+  if (!btns.length || !board || !text) return;
+  function set(v, save) {
+    board.hidden = v !== "board";
+    text.hidden = v === "board";
+    document.body.classList.toggle("note-board-on", v === "board");
+    btns.forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.noteView === v)); });
+    if (save) { try { localStorage.setItem("hub-note-view", v); } catch (e) {} }
+  }
+  btns.forEach(function (b) { b.addEventListener("click", function () { set(b.dataset.noteView, true); }); });
+  var want = new URLSearchParams(location.search).get("view");
+  if (!want) { try { want = localStorage.getItem("hub-note-view"); } catch (e) {} }
+  if (want === "board") set("board", false);
 })();

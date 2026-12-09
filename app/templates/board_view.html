@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ b.title }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <p class="eyebrow"><a href="{{ url_for('boards') }}">Boards</a></p>
+    <details class="board-rename">
+      <summary><h1>{{ b.title }}</h1><span class="sr-only">Rename</span>{{ icon('pencil', 16) }}</summary>
+      <form method="post" action="{{ url_for('board_rename', bid=b.id) }}" class="form-inline">
+        <label class="sr-only" for="rename">Board name</label>
+        <input id="rename" name="title" value="{{ b.title }}" required maxlength="120">
+        <button class="btn btn-sm">Rename</button>
+      </form>
+    </details>
+    <p class="muted small">{% if note %}Copied from <a href="{{ url_for('note_view', nid=note.id) }}">{{ note.title }}</a>. Changes here don't change the note. {% endif %}Link to it from anywhere with <code>[[{{ b.title }}]]</code>.</p>
+  </div>
+  <div class="head-actions board-actions">
+    <div class="zoom" role="group" aria-label="Zoom">
+      <button type="button" class="btn btn-sm btn-icon" data-zoom="-1" aria-label="Zoom out">{{ icon('minus', 16) }}</button>
+      <button type="button" class="btn btn-sm" data-zoom="0" aria-label="Reset zoom"><span data-zoom-label>100%</span></button>
+      <button type="button" class="btn btn-sm btn-icon" data-zoom="1" aria-label="Zoom in">{{ icon('plus', 16) }}</button>
+    </div>
+    <button type="button" class="btn" data-add="label">Add heading</button>
+    <button type="button" class="btn btn-primary" data-add="sticky">Add sticky</button>
+  </div>
+</header>
+<p class="small muted board-help-sm">Tap a sticky for colours, edit and delete.</p>
+<p class="small muted board-help" id="board-help">Double-click empty space to add a sticky. Drag to move, or select one and use the arrow keys. Enter edits, Delete removes. Use <code>[[</code> to link to a note.</p>
+<div class="bc-viewport" data-board="{{ b.id }}" aria-describedby="board-help">
+  <div class="bc-sizer"><div class="bc-surface" role="region" aria-label="{{ b.title }} board"></div></div>
+</div>
+<p class="sr-only" aria-live="polite" id="board-live"></p>
+<script type="application/json" id="board-data">{{ {"stickies": stickies, "colours": colours} | tojson }}</script>
+<div class="board-foot">
+  {% with mention_name = b.title %}{% include "_mentions.html" %}{% endwith %}
+  <form method="post" action="{{ url_for('board_delete', bid=b.id) }}" data-confirm="Delete the board “{{ b.title }}” and all its stickies?">
+    <button class="btn btn-danger">Delete board</button>
+  </form>
+</div>
+<script src="{{ url_for('static', filename='sticky-board.js') }}" defer></script>
+{% endblock %}

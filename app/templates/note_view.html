@@ -21,6 +21,12 @@
     {% endif %}
   </div>
   <div class="head-actions">
+    {% if board_count >= 2 %}
+    <div class="view-switch" role="group" aria-label="View as">
+      <button type="button" class="btn btn-sm" data-note-view="text" aria-pressed="true">Text</button>
+      <button type="button" class="btn btn-sm" data-note-view="board" aria-pressed="false">Board</button>
+    </div>
+    {% endif %}
     {% if '- [ ] ' in (n.body or '') %}
     <form method="post" action="{{ url_for('note_actions', nid=n.id) }}"><button class="btn">Send actions to tasks</button></form>
     {% endif %}
@@ -40,6 +46,24 @@
 </article>
 {% with mention_name = n.title %}{% include "_mentions.html" %}{% endwith %}
 </div>
+{% if board_count >= 2 %}
+<section class="note-board" id="note-board" aria-label="Board view" hidden>
+  <div class="note-board-bar">
+    <p class="small muted">Board view of this note: each heading is a column and each point is a sticky. It always matches the note, so edit the note to change it.{% if boards_from %} Boards made from it: {% for bf in boards_from %}<a href="{{ url_for('board_view', bid=bf.id) }}">{{ bf.title }}</a>{{ ', ' if not loop.last }}{% endfor %}.{% endif %}</p>
+    <form method="post" action="{{ url_for('note_to_board', nid=n.id) }}"><button class="btn btn-sm">Copy to a board you can move around</button></form>
+  </div>
+  <div class="nb-cols">
+    {% for col in sections %}{% set colour = colours[loop.index0 % colours | length] %}
+    <section class="nb-col" aria-labelledby="nb-h-{{ loop.index }}">
+      <h2 class="nb-col-title" id="nb-h-{{ loop.index }}"><span class="nb-dot sticky-{{ colour }}" aria-hidden="true"></span>{{ col.title or 'Notes' }} <span class="count">{{ col["items"] | length }}</span></h2>
+      <ul class="nb-list">
+        {% for it in col["items"] %}<li class="sticky sticky-{{ colour }}{{ ' is-done' if it.done }}"><div class="sticky-body">{{ (('[x] ' if it.done else '[ ] ' if it.task else '') ~ it.text) | sticky_html }}</div></li>{% endfor %}
+      </ul>
+    </section>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
 <form method="post" action="{{ url_for('note_delete', nid=n.id) }}" data-confirm="Delete “{{ n.title }}”?">
   <button class="btn btn-danger">Delete</button>
 </form>

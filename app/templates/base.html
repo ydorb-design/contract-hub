@@ -17,6 +17,7 @@
     ('day_view', 'Today', url_for('day_view'), 'sun'),
     ('tasks', 'Tasks', url_for('tasks'), 'check'),
     ('notes', 'Notes & meetings', url_for('notes'), 'note'),
+    ('boards', 'Boards', url_for('boards'), 'board'),
     ('calendar', 'Calendar', url_for('calendar_page'), 'calendar'),
     ('listen', 'Listen', url_for('listen'), 'headphones'),
   ]),
@@ -53,7 +54,7 @@
       {% if group %}<p class="nav-group">{{ group }}</p>{% endif %}
       <ul>
       {% for key, label, href, ic in items %}
-        {% set active = section == key or (key == 'notes' and request.endpoint in ('note_view', 'note_edit', 'tags_page', 'tag_view', 'graph_page', 'transcript_import')) or (key == 'calendar' and request.endpoint == 'meeting_view') or (key == 'timesheet' and request.endpoint in ('time_edit', 'time_report')) or (key == 'contacts' and request.endpoint == 'contact_view') %}
+        {% set active = section == key or (key == 'notes' and request.endpoint in ('note_view', 'note_edit', 'tags_page', 'tag_view', 'graph_page', 'transcript_import')) or (key == 'calendar' and request.endpoint == 'meeting_view') or (key == 'timesheet' and request.endpoint in ('time_edit', 'time_report')) or (key == 'contacts' and request.endpoint == 'contact_view') or (key == 'boards' and request.endpoint == 'board_view') %}
         <li><a href="{{ href }}" {% if active %}aria-current="page"{% endif %}>{{ icon(ic) }}<span>{{ label }}</span></a></li>
       {% endfor %}
       {% if loop.last %}<li class="show-sm"><a href="{{ url_for('settings_page') }}" {% if request.endpoint == 'settings_page' %}aria-current="page"{% endif %}>{{ icon('settings') }}<span>Settings</span></a></li>{% endif %}
