@@ -247,3 +247,49 @@ document.querySelectorAll("[data-copy]").forEach(function (btn) {
     document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); done(); } catch (e) {} ta.remove();
   });
 });
+
+/* Theme toggle: dark by default, remembered per browser. */
+(function () {
+  var btn = document.querySelector("[data-theme-toggle]");
+  if (!btn) return;
+  function sync() {
+    var t = document.documentElement.getAttribute("data-theme");
+    btn.setAttribute("aria-label", t === "light" ? "Switch to dark mode" : "Switch to light mode");
+    btn.title = btn.getAttribute("aria-label");
+    var m = document.querySelector('meta[name="theme-color"]');
+    if (m) m.content = t === "light" ? "#f6f3ee" : "#0f0e0d";
+  }
+  btn.addEventListener("click", function () {
+    var next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", next);
+    try { localStorage.setItem("hub-theme", next); } catch (e) {}
+    sync();
+    document.dispatchEvent(new CustomEvent("themechange"));
+  });
+  sync();
+})();
+
+/* Long lists: <ul data-limit="5"> shows the first few with a "Show n more" button. */
+(function () {
+  document.querySelectorAll("[data-limit]").forEach(function (list) {
+    var limit = parseInt(list.getAttribute("data-limit"), 10) || 5;
+    var items = Array.prototype.filter.call(list.children, function (li) { return !li.classList.contains("empty"); });
+    if (items.length <= limit + 1) return;
+    var extra = items.slice(limit);
+    extra.forEach(function (li) { li.hidden = true; });
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "show-more";
+    btn.setAttribute("aria-expanded", "false");
+    var label = "Show " + extra.length + " more";
+    btn.textContent = label;
+    btn.addEventListener("click", function () {
+      var open = btn.getAttribute("aria-expanded") === "true";
+      extra.forEach(function (li) { li.hidden = open; });
+      btn.setAttribute("aria-expanded", open ? "false" : "true");
+      btn.textContent = open ? label : "Show less";
+      if (!open && extra[0]) { var f = extra[0].querySelector("a, button"); if (f) f.focus({ preventScroll: true }); }
+    });
+    list.insertAdjacentElement("afterend", btn);
+  });
+})();

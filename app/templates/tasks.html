@@ -10,10 +10,10 @@
     <a class="grow task-title" href="{{ url_for('tasks', edit=t.id) }}#form">{{ t.title }}</a>
   </div>
   <div class="row-meta">
-    {% if t.priority == 'high' %}<span class="pill pill-red">High</span>{% elif t.priority == 'low' %}<span class="pill">Low</span>{% endif %}
+    {% if t.priority == 'high' %}<span class="pill pill-red">High</span>{% elif t.priority == 'low' %}<span class="pill pill-amber">Low</span>{% endif %}
     {% if t.due_date %}<span class="{% if t.status != 'done' and t.due_date < today %}overdue{% endif %}">{{ 'Next due' if t.repeat else 'Due' }} {{ t.due_date | au_date }}</span>{% endif %}
     {% if t.repeat %}<span class="pill pill-repeat" title="{{ t | repeat_label }}"><svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 0 1 9.4-3.9M13.5 8a5.5 5.5 0 0 1-9.4 3.9M12 1.5v3h-3M4 14.5v-3h3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>{{ t | repeat_label }}</span>{% endif %}
-    {% if t.notes %}<span class="muted">{{ t.notes | plain_links | truncate(60) }}</span>{% endif %}
+    {% if t.notes %}<span class="task-notes-flag" title="Has notes"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9"/></svg><span class="sr-only">Has notes</span></span>{% endif %}
   </div>
   {% if t.status != 'done' %}
   <form method="post" action="{{ url_for('task_status', tid=t.id) }}" class="task-move">
@@ -24,16 +24,26 @@
 </li>
 {% endmacro %}
 {% block content %}
-<header class="page-head"><div><h1>Tasks</h1><p class="muted hide-sm">Drag a task to another lane, or use the buttons on each task.</p></div></header>
+<header class="page-head">
+  <div><h1>Tasks</h1><p class="muted hide-sm">{{ cols.todo | length }} to do · {{ cols.doing | length }} in progress. Drag a task to another lane.</p></div>
+  {% if not show_form %}<div class="head-actions"><a class="btn btn-primary" href="{{ url_for('tasks', new=1) }}#form">Add task with details</a></div>{% endif %}
+</header>
 <p class="sr-only" aria-live="polite" id="board-status"></p>
 
-<div class="split">
+<div class="split {{ 'has-form' if show_form else 'no-form' }}">
   <nav class="lane-jump show-sm" aria-label="Lanes">{% for key, label in [('todo', 'To do'), ('doing', 'In progress'), ('done', 'Done')] %}<a href="#lane-{{ key }}" data-lane-jump="{{ key }}">{{ label }} <span class="count">{{ cols[key] | length }}</span></a>{% endfor %}</nav>
   <div class="board">
     {% for key, label in [('todo', 'To do'), ('doing', 'In progress'), ('done', 'Done')] %}
     <section class="column" id="lane-{{ key }}" data-lane="{{ key }}" data-label="{{ label }}">
       <h2>{{ label }} <span class="count">{{ cols[key] | length }}</span></h2>
-      <ul class="task-list">
+      {% if key == 'todo' %}
+      <form method="post" action="{{ url_for('task_save') }}" class="quick-add">
+        <label class="sr-only" for="quick-task">New task</label>
+        <input id="quick-task" name="title" placeholder="Add a task…" autocomplete="off" required>
+        <button class="btn" aria-label="Add task">+</button>
+      </form>
+      {% endif %}
+      <ul class="task-list" data-limit="{{ 12 if key == 'todo' else 8 }}">
         {% for t in cols[key] %}{{ task_card(t) }}{% else %}<li class="empty small">Nothing here</li>{% endfor %}
       </ul>
       {% if key == 'done' and not show_done and cols.done | length >= 10 %}<a class="small" href="{{ url_for('tasks', done=1) }}">Show all done</a>{% endif %}
@@ -41,11 +51,12 @@
     {% endfor %}
   </div>
 
+  {% if show_form %}
   <section class="card side-form form-first" id="form">
-    <div class="card-head"><h2>{{ 'Edit task' if edit else 'Add task' }}</h2>{% if edit %}<a href="{{ url_for('tasks') }}">Cancel</a>{% endif %}</div>
+    <div class="card-head"><h2>{{ 'Edit task' if edit else 'Add task' }}</h2><a href="{{ url_for('tasks') }}">Close</a></div>
     <form method="post" action="{{ url_for('task_save') }}" class="stack">
       {% if edit %}<input type="hidden" name="id" value="{{ edit.id }}">{% endif %}
-      <div class="field"><label for="t-title">Task</label><input id="t-title" name="title" value="{{ edit.title if edit else '' }}" required {% if not edit %}autofocus{% endif %}></div>
+      <div class="field"><label for="t-title">Task</label><input id="t-title" name="title" value="{{ edit.title if edit else '' }}" required></div>
       <div class="form-grid two">
         <div class="field"><label for="t-due">Due</label><input id="t-due" type="date" name="due_date" value="{{ edit.due_date if edit else '' }}"></div>
         <div class="field"><label for="t-pri">Priority</label>
@@ -65,6 +76,7 @@
     {% endif %}
     {% if edit %}{% with mention_name = edit.title, inline = true %}{% include "_mentions.html" %}{% endwith %}{% endif %}
   </section>
+  {% endif %}
 </div>
 <script src="{{ url_for('static', filename='board.js') }}" defer></script>
 {% endblock %}
