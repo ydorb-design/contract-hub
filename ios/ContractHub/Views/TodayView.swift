@@ -313,10 +313,11 @@ private struct TimerCard: View {
                         busy = true
                         Task { await model.stopTimer(); busy = false }
                     } label: {
-                        Label("Stop and log", systemImage: "stop.fill").labelStyle(.titleAndIcon)
+                        Label("Stop", systemImage: "stop.fill").labelStyle(.titleAndIcon)
                     }
                     .buttonStyle(PrimaryButtonStyle())
-                    .frame(width: 150)
+                    .frame(width: 112)
+                    .accessibilityHint("Stops the timer and logs the time")
                     .disabled(busy)
                 }
             } else {

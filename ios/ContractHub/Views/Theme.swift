@@ -14,7 +14,8 @@ enum Theme {
     static let text = dynamic(0x1C1917, 0xF5F1EA)
     static let text2 = dynamic(0x57514B, 0xB9B0A4)
     static let text3 = dynamic(0x6D655C, 0x958C80)
-    static let accent = dynamic(0xEA580C, 0xF97316)
+    // Light value darkened from the web #ea580c so text links pass AA (4.5:1) on white.
+    static let accent = dynamic(0xC2410C, 0xF97316)
     static let accentText = dynamic(0xB23C0A, 0xFDBA74)
     static let accentSoft = dynamic(0xFFEDD5, 0x34241A)
     static let onAccent = Color(UIColor(hex: 0x1C1006))

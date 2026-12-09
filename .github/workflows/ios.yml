@@ -53,7 +53,7 @@ jobs:
           for mode in dark light; do
             xcrun simctl ui "$UDID" appearance $mode
             for tab in today calendar tasks notes settings; do
-              xcrun simctl launch --terminate-running-process "$UDID" design.ydorb.contracthub -demo -tab $tab
+              xcrun simctl launch --terminate-running-process "$UDID" design.ydorb.contracthub -demo -tab $tab -AppleLocale en_AU -AppleLanguages "(en-AU)"
               sleep 6
               xcrun simctl io "$UDID" screenshot "shots/$mode-$tab.png"
             done

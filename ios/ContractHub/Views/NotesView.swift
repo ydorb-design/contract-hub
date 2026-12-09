@@ -35,11 +35,17 @@ struct NotesView: View {
         }
     }
 
+    /// Daily notes are titled 2026-12-09 in the hub; show them as a readable date.
+    private func displayTitle(_ n: NoteSummary) -> String {
+        guard n.kind == "daily", let d = DayFormat.parse(n.title) else { return n.title }
+        return d.formatted(.dateTime.weekday(.wide).day().month(.wide))
+    }
+
     private func rows(_ notes: [NoteSummary]) -> some View {
         ForEach(notes) { n in
             NavigationLink(value: n) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(n.title).font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(2)
+                    Text(displayTitle(n)).font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(2)
                     HStack(spacing: 6) {
                         Text(n.kindLabel)
                         if let d = n.date.flatMap(DayFormat.parse) {
