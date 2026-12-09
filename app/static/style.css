@@ -1517,3 +1517,9 @@ kbd { font-family: var(--mono); font-size: 11px; padding: 1px 5px; border-radius
   .one-more form { flex: 1; display: flex; }
   .capture-btn kbd { display: none; }
 }
+
+/* Settings > iPhone app pairing */
+.pair-grid { display: grid; grid-template-columns: 200px 1fr; gap: 24px; align-items: start; }
+.pair-qr { background: #fff; border-radius: 14px; padding: 8px; line-height: 0; }
+.pair-qr svg { width: 100%; height: auto; display: block; }
+@media (max-width: 640px) { .pair-grid { grid-template-columns: 1fr; } .pair-qr { max-width: 220px; } }

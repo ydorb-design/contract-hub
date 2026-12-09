@@ -113,6 +113,32 @@
   {% endif %}
   {% endcall %}
 
+  {% call acc('iphone', 'iPhone app', 'Pair the Contract Hub app for reminders on your phone', 'On' if mobile_on else 'Off') %}
+  {% if mobile_on %}
+  <div class="pair-grid">
+    <div class="pair-qr" role="img" aria-label="Pairing code for the iPhone app">{{ mobile_qr }}</div>
+    <div class="stack">
+      <p>Open your iPhone camera and point it at the code, then tap the banner. The app fills in the hub address and its key.</p>
+      <p class="small muted">The code points the phone at <code>{{ mobile_url }}</code>. Away from home this needs to be your Tailscale address.</p>
+      <form method="post" action="{{ url_for('settings_mobile') }}" class="form-inline">
+        <input type="hidden" name="action" value="address">
+        <div class="field"><label for="m-url">Address the phone uses</label><input id="m-url" name="mobile_base_url" type="url" value="{{ s.mobile_base_url }}" placeholder="http://100.x.x.x:7091"></div>
+        <button class="btn">Save address</button>
+      </form>
+      <p class="small"><button type="button" class="btn btn-sm" data-copy="{{ mobile_link }}">Copy pairing link</button> Paste it into Safari on the phone if the camera won't scan.</p>
+      <div class="form-inline">
+        <form method="post" action="{{ url_for('settings_mobile') }}"><input type="hidden" name="action" value="reset"><button class="btn">Make a new code</button></form>
+        <form method="post" action="{{ url_for('settings_mobile') }}"><input type="hidden" name="action" value="off"><button class="btn btn-danger">Turn off</button></form>
+      </div>
+      <p class="small muted">A new code unpairs any phone using the old one. Treat the code like a password.</p>
+    </div>
+  </div>
+  {% else %}
+  <p>Lets the Contract Hub iPhone app read meetings, tasks, notes and hours, tick off tasks and run the timer. Reminders are scheduled on the phone, so nothing goes through Apple's servers. See SETUP.md section 13.</p>
+  <form method="post" action="{{ url_for('settings_mobile') }}" style="margin-top: 12px"><input type="hidden" name="action" value="on"><button class="btn btn-primary">Turn on and show pairing code</button></form>
+  {% endif %}
+  {% endcall %}
+
   {% call acc('end', 'End of contract', 'Hand over work records, then delete them from this hub', ('Deleted ' ~ (s.nri_data_deleted | au_date)) if s.nri_data_deleted else ('Ends ' ~ (s.contract_end | au_date)) if s.contract_end else '') %}
   <ol class="steps">
     <li><strong>Export.</strong> Download notes, contacts, tasks, links, meetings and files as Markdown and CSV, plus your hours and payslips separately.

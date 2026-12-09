@@ -3,3 +3,9 @@ __pycache__/
 .env
 starter.json
 data/
+
+# Xcode
+ios/build/
+*.xcuserstate
+xcuserdata/
+DerivedData/
