@@ -150,6 +150,9 @@ CREATE TABLE IF NOT EXISTS briefings (
   id INTEGER PRIMARY KEY, file TEXT NOT NULL UNIQUE, title TEXT NOT NULL, description TEXT,
   published TEXT, duration INTEGER DEFAULT 0, series TEXT, sort INTEGER DEFAULT 0, note_title TEXT,
   listened_at TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY, body TEXT NOT NULL, sender TEXT, received TEXT, url TEXT,
+  pinned INTEGER DEFAULT 1, created_at TEXT);
 CREATE TABLE IF NOT EXISTS audio_files (
   name TEXT PRIMARY KEY, sha TEXT, size INTEGER, synced_at TEXT);
 """
@@ -486,6 +489,14 @@ def render_markdown(text):
     # Render GitHub-style checkboxes
     html = html.replace("<li>[ ] ", '<li class="check"><input type="checkbox" disabled> ')
     html = html.replace("<li>[x] ", '<li class="check"><input type="checkbox" checked disabled> ')
+    return Markup(html)
+
+
+@app.template_filter("wikilinks_inline")
+def wikilinks_inline(text):
+    """One line of text with [[links]] rendered, no wrapping paragraph."""
+    html = str(render_markdown(text or ""))
+    html = re.sub(r"^<p>(.*)</p>$", r"\1", html.strip(), flags=re.S)
     return Markup(html)
 
 
@@ -1482,6 +1493,16 @@ def import_starter(conn, overwrite_settings, data=None, update_notes=False):
                      "VALUES (?,?,?,?,?,?,?,?,?)", (a["system"], status, a.get("sign_in", ""), a.get("url", ""),
                                                    a.get("valid_until", ""), a.get("contact", ""), a.get("notes", ""), stamp, stamp))
         counts["accounts"] = counts.get("accounts", 0) + 1
+    for m in data.get("messages", []):
+        body = (m.get("body") or "").strip()
+        if not body or looks_secret(body):
+            continue
+        if conn.execute("SELECT 1 FROM messages WHERE body=?", (body,)).fetchone():
+            continue
+        conn.execute("INSERT INTO messages(body, sender, received, url, pinned, created_at) VALUES (?,?,?,?,?,?)",
+                     (body, m.get("sender", ""), m.get("date", "") or m.get("received", ""), safe_url(m.get("url", "")),
+                      0 if m.get("pinned") is False else 1, stamp))
+        counts["messages"] = counts.get("messages", 0) + 1
     for l in data.get("links", []):
         if conn.execute("SELECT 1 FROM links WHERE url=?", (l["url"],)).fetchone():
             continue
@@ -2052,11 +2073,65 @@ def day_view(day=None):
     completed = q("SELECT * FROM tasks WHERE status='done' AND substr(completed_at,1,10)=? ORDER BY completed_at", (iso,)).fetchall()
     entries = q("SELECT * FROM time_entries WHERE entry_date=? ORDER BY start_time, id", (iso,)).fetchall()
     daily = daily_note(d)
-    return render_template("day.html", d=d, iso=iso, meetings=meetings, day_notes=notes_, due=due, overdue=overdue,
+    pinned_msgs = q("SELECT * FROM messages WHERE pinned=1 ORDER BY COALESCE(NULLIF(received,''), substr(created_at,1,10)) DESC, id DESC").fetchall()
+    return render_template("day.html", pinned_msgs=pinned_msgs, d=d, iso=iso, meetings=meetings, day_notes=notes_, due=due, overdue=overdue,
                            doing=doing, completed=completed, entries=entries, daily=daily,
                            total=sum(e["hours"] for e in entries), is_today=d == today(), kinds=NOTE_KINDS,
                            prev=(d - timedelta(days=1)).isoformat(), next=(d + timedelta(days=1)).isoformat(),
                            mentions=backlinks(iso) if daily is None else backlinks(iso, exclude=("note", daily["id"])))
+
+
+@app.route("/messages")
+@login_required
+def messages_page():
+    rows = db().execute("SELECT * FROM messages ORDER BY pinned DESC, COALESCE(NULLIF(received,''), substr(created_at,1,10)) DESC, id DESC").fetchall()
+    return render_template("messages.html", rows=rows, today_iso=today().isoformat())
+
+
+def safe_url(url):
+    url = (url or "").strip()
+    return url if re.match(r"^https?://", url, re.I) else ""
+
+
+def back_to(default):
+    nxt = request.form.get("next", "")
+    return nxt if nxt.startswith("/") and not nxt.startswith("//") else default
+
+
+@app.route("/messages/save", methods=["POST"])
+@login_required
+def message_save():
+    f = request.form
+    body = f.get("body", "").strip()
+    if not body:
+        flash("Paste the message first.", "error")
+    elif looks_secret(body):
+        flash("That looks like a password or code, so it wasn't saved.", "error")
+    else:
+        db().execute("INSERT INTO messages(body, sender, received, url, pinned, created_at) VALUES (?,?,?,?,1,?)",
+                     (body, f.get("sender", "").strip(), (parse_date(f.get("received")) or today()).isoformat(),
+                      safe_url(f.get("url")), now().isoformat()))
+        db().commit()
+        flash("Message pinned.")
+    return redirect(back_to(url_for("messages_page")))
+
+
+@app.route("/messages/<int:mid>/pin", methods=["POST"])
+@login_required
+def message_pin(mid):
+    row = db().execute("SELECT pinned FROM messages WHERE id=?", (mid,)).fetchone() or abort(404)
+    db().execute("UPDATE messages SET pinned=? WHERE id=?", (0 if row["pinned"] else 1, mid))
+    db().commit()
+    return redirect(back_to(url_for("messages_page")))
+
+
+@app.route("/messages/<int:mid>/delete", methods=["POST"])
+@login_required
+def message_delete(mid):
+    db().execute("DELETE FROM messages WHERE id=?", (mid,))
+    db().commit()
+    flash("Message deleted.")
+    return redirect(back_to(url_for("messages_page")))
 
 
 @app.route("/day/<day>/note", methods=["POST"])
@@ -2237,6 +2312,8 @@ def export_handover():
                                                       ["title", "status", "priority", "due_date", "completed_at", "notes"]))
         z.writestr("Work records/access.csv", csv_bytes(q("SELECT * FROM accounts ORDER BY system").fetchall(),
                                                        ["system", "status", "sign_in", "url", "valid_until", "contact", "notes"]))
+        z.writestr("Work records/messages.csv", csv_bytes(q("SELECT received, sender, body, url FROM messages ORDER BY received, id").fetchall(),
+                                                          ["received", "sender", "body", "url"]))
         z.writestr("Work records/links.csv", csv_bytes(q("SELECT * FROM links ORDER BY title").fetchall(),
                                                       ["title", "url", "category", "notes"]))
         z.writestr("Work records/meetings.csv", csv_bytes(
@@ -2286,7 +2363,7 @@ def end_of_contract_delete():
     q("DELETE FROM audio_files")
     set_setting("podcast_token", new_podcast_token())
     q("UPDATE events SET note_id=NULL")
-    for t in ("events", "notes", "contacts", "tasks", "links", "files", "accounts"):
+    for t in ("events", "notes", "contacts", "tasks", "links", "files", "accounts", "messages"):
         q(f"DELETE FROM {t}")
     for k in ("ics_url", "ics_last_sync", "ics_last_status", "ics_last_ok", "tracker_url"):
         set_setting(k, "")
@@ -2383,7 +2460,7 @@ def admin_delete(aid):
 # ---------------------------------------------------------------- GitHub inbox
 
 def summarise_counts(c):
-    parts = [f"{c[k]} {k[:-1] if c[k] == 1 else k}" for k in ("notes", "contacts", "tasks", "links", "accounts", "briefings") if c.get(k)]
+    parts = [f"{c[k]} {k[:-1] if c[k] == 1 else k}" for k in ("notes", "contacts", "tasks", "links", "accounts", "briefings", "messages") if c.get(k)]
     if c.get("updated"):
         parts.append(f"{c['updated']} updated")
     if c.get("matched"):
@@ -2510,7 +2587,7 @@ def inbox_notice():
     rows = db().execute("SELECT * FROM inbox_files WHERE dismissed=0 ORDER BY id").fetchall()
     if not rows:
         return None
-    total = {"notes": 0, "contacts": 0, "tasks": 0, "links": 0, "accounts": 0, "briefings": 0, "updated": 0, "matched": 0, "removed": 0}
+    total = {"notes": 0, "contacts": 0, "tasks": 0, "links": 0, "accounts": 0, "briefings": 0, "messages": 0, "updated": 0, "matched": 0, "removed": 0}
     names, errors = [], []
     for r in rows:
         name = r["path"].rsplit("/", 1)[-1]

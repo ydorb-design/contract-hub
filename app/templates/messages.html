@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% from "_messages.html" import message_item, message_form %}
+{% block title %}Messages{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><h1>Messages</h1><p class="muted">Key messages worth keeping handy. Pinned ones show on the Today page.</p></div>
+</header>
+<div class="split has-form">
+  <section class="card">
+    {% if rows %}
+    <ul class="msg-list" data-limit="20">{% for m in rows %}{{ message_item(m, request.full_path) }}{% endfor %}</ul>
+    {% else %}<p class="empty">No messages yet. Pin one with the form.</p>{% endif %}
+  </section>
+  <section class="card side-form">{{ message_form(request.full_path, true, today_iso) }}</section>
+</div>
+{% endblock %}
