@@ -19,7 +19,8 @@
   </div>
   {% if t.status != 'done' %}
   <form method="post" action="{{ url_for('task_status', tid=t.id) }}" class="task-move">
-    {% if t.status == 'todo' %}<button class="btn-link small" name="status" value="doing">Start</button>
+    {% if t.status == 'todo' %}<button class="btn-link small" name="status" value="doing">Start</button><button class="btn-link small muted" name="status" value="backlog">Later</button>
+    {% elif t.status == 'backlog' %}<button class="btn-link small" name="status" value="todo">Plan it</button>
     {% else %}<button class="btn-link small" name="status" value="todo">Move back to to do</button>{% endif %}
   </form>
   {% endif %}
@@ -27,17 +28,25 @@
 {% endmacro %}
 {% block content %}
 <header class="page-head">
-  <div><h1>Tasks</h1><p class="muted hide-sm">{{ cols.todo | length }} to do · {{ cols.doing | length }} in progress. Drag a task to another lane.</p></div>
+  <div><h1>Tasks</h1><p class="muted hide-sm">{{ cols.todo | length }} to do · {{ cols.doing | length }} in progress · {{ cols.backlog | length }} in the backlog. Drag a task to another lane.</p></div>
   {% if not show_form %}<div class="head-actions"><a class="btn btn-primary" href="{{ url_for('tasks', new=1) }}#form">Add task with details</a></div>{% endif %}
 </header>
 <p class="sr-only" aria-live="polite" id="board-status"></p>
 
 <div class="split {{ 'has-form' if show_form else 'no-form' }}">
-  <nav class="lane-jump show-sm" aria-label="Lanes">{% for key, label in [('todo', 'To do'), ('doing', 'In progress'), ('done', 'Done')] %}<a href="#lane-{{ key }}" data-lane-jump="{{ key }}">{{ label }} <span class="count">{{ cols[key] | length }}</span></a>{% endfor %}</nav>
+  <nav class="lane-jump show-sm" aria-label="Lanes">{% for key, label in lanes %}<a href="#lane-{{ key }}" data-lane-jump="{{ key }}">{{ label }} <span class="count">{{ cols[key] | length }}</span></a>{% endfor %}</nav>
   <div class="board">
-    {% for key, label in [('todo', 'To do'), ('doing', 'In progress'), ('done', 'Done')] %}
-    <section class="column" id="lane-{{ key }}" data-lane="{{ key }}" data-label="{{ label }}">
+    {% for key, label in lanes %}
+    <section class="column{{ ' is-backlog' if key == 'backlog' }}" id="lane-{{ key }}" data-lane="{{ key }}" data-label="{{ label }}">
       <h2>{{ label }} <span class="count">{{ cols[key] | length }}</span></h2>
+      {% if key == 'backlog' %}<p class="lane-hint small muted">Ideas and someday tasks. They stay off Today until you plan them.</p>
+      <form method="post" action="{{ url_for('task_save') }}" class="quick-add">
+        <input type="hidden" name="status" value="backlog">
+        <label class="sr-only" for="quick-backlog">New backlog item</label>
+        <input id="quick-backlog" name="title" placeholder="Add to backlog…" autocomplete="off" required>
+        <button class="btn" aria-label="Add to backlog">+</button>
+      </form>
+      {% endif %}
       {% if key == 'todo' %}
       <form method="post" action="{{ url_for('task_save') }}" class="quick-add">
         <label class="sr-only" for="quick-task">New task</label>
@@ -45,7 +54,7 @@
         <button class="btn" aria-label="Add task">+</button>
       </form>
       {% endif %}
-      <ul class="task-list" data-limit="{{ 12 if key == 'todo' else 8 }}">
+      <ul class="task-list" data-limit="{{ 12 if key == 'todo' else 10 if key == 'backlog' else 8 }}">
         {% for t in cols[key] %}{{ task_card(t) }}{% else %}<li class="empty small">Nothing here</li>{% endfor %}
       </ul>
       {% if key == 'done' and not show_done and cols.done | length >= 10 %}<a class="small" href="{{ url_for('tasks', done=1) }}">Show all done</a>{% endif %}
@@ -64,6 +73,8 @@
         <div class="field"><label for="t-pri">Priority</label>
           <select id="t-pri" name="priority">{% for p in ['high', 'normal', 'low'] %}<option value="{{ p }}" {% if (edit.priority if edit else 'normal') == p %}selected{% endif %}>{{ p | capitalize }}</option>{% endfor %}</select></div>
       </div>
+      <div class="field"><label for="t-status">Where it lives</label>
+        <select id="t-status" name="status">{% for k, l in lanes %}{% if edit or k != 'done' %}<option value="{{ k }}" {% if (edit.status if edit else request.args.get('status', 'todo')) == k %}selected{% endif %}>{{ l }}</option>{% endif %}{% endfor %}</select></div>
       <div class="form-grid two">
         <div class="field"><label for="t-rep">Repeat</label>
           <select id="t-rep" name="repeat">{% for k, l in repeats.items() %}<option value="{{ k }}" {% if (edit.repeat if edit else '') == k %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
@@ -102,7 +113,7 @@
       {% endif %}
     </section>
     <div class="form-foot">
-      {% if edit.status != 'done' %}
+      {% if edit.status not in ('done', 'backlog') %}
       <form method="post" action="{{ url_for('focus_pick') }}"><input type="hidden" name="task_id" value="{{ '' if focus_id == edit.id | string else edit.id }}"><input type="hidden" name="next" value="{{ url_for('tasks', edit=edit.id) }}#form"><button class="btn btn-sm">{{ 'Stop making this my one thing' if focus_id == edit.id | string else 'Make this my one thing' }}</button></form>
       {% endif %}
       <form method="post" action="{{ url_for('task_delete', tid=edit.id) }}" data-confirm="Delete this task?"><button class="btn-link danger">Delete task</button></form>

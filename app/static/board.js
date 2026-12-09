@@ -142,6 +142,12 @@
       board.scrollTo({ left: lane.offsetLeft - board.offsetLeft - 16, behavior: "smooth" });
     });
   });
+  // Phones: start on To do, not the backlog (unless the link asks for a lane)
+  if (window.matchMedia("(max-width: 719px)").matches) {
+    var want = /^#lane-/.test(location.hash) ? location.hash.slice(6) : "todo";
+    var start = board.querySelector('[data-lane="' + want + '"]');
+    if (start) board.scrollLeft = start.offsetLeft - board.offsetLeft - 16;
+  }
   board.addEventListener("click", function (ev) { if (suppressClick) { ev.preventDefault(); ev.stopPropagation(); } }, true);
   board.addEventListener("contextmenu", function (ev) { if (ev.target.closest("[data-task]") && ev.pointerType !== "mouse") ev.preventDefault(); });
 })();
