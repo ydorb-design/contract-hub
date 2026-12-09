@@ -17,6 +17,10 @@
     <div class="field span-2"><label for="attendees">Attendees</label><input id="attendees" name="attendees" value="{{ n.attendees if n else '' }}" placeholder="Names, comma separated" data-wikilinks="names"></div>
     <div class="field span-2"><label for="tags">Tags</label><input id="tags" name="tags" value="{{ n.tags if n else '' }}" placeholder="e.g. onboarding, research"></div>
   </div>
+  <div class="field" id="tldr">
+    <div class="label-row"><label for="tldr-input">TL;DR <span class="muted">(optional)</span></label><span class="muted small">Up to 3 short points, one per line. Shown at the top of the note.</span></div>
+    <textarea id="tldr-input" name="tldr" rows="3" data-wikilinks placeholder="What matters most, in a line or three">{{ n.tldr if n and n.tldr else '' }}</textarea>
+  </div>
   <div class="field">
     <div class="label-row"><label for="body">Content</label><span class="muted small">Markdown: <code>## Heading</code>, <code>- list</code>, <code>- [ ] action</code>, <code>**bold**</code>, <code>[[Link to a note or person]]</code></span></div>
     <textarea id="body" name="body" rows="22" class="mono" data-wikilinks>{{ n.body if n else template_body }}</textarea>

@@ -13,6 +13,8 @@
     {% if t.priority == 'high' %}<span class="pill pill-red">High</span>{% elif t.priority == 'low' %}<span class="pill pill-amber">Low</span>{% endif %}
     {% if t.due_date %}<span class="{% if t.status != 'done' and t.due_date < today %}overdue{% endif %}">{{ 'Next due' if t.repeat else 'Due' }} {{ t.due_date | au_date }}</span>{% endif %}
     {% if t.repeat %}<span class="pill pill-repeat" title="{{ t | repeat_label }}"><svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 0 1 9.4-3.9M13.5 8a5.5 5.5 0 0 1-9.4 3.9M12 1.5v3h-3M4 14.5v-3h3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>{{ t | repeat_label }}</span>{% endif %}
+    {% if step_counts.get(t.id) %}{% set sc = step_counts[t.id] %}<span class="pill pill-steps" title="Steps done">{{ sc[0] }}/{{ sc[1] }} steps</span>{% endif %}
+    {% if focus_id == t.id | string %}<span class="pill pill-focus">One thing</span>{% endif %}
     {% if t.notes %}<span class="task-notes-flag" title="Has notes"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9"/></svg><span class="sr-only">Has notes</span></span>{% endif %}
   </div>
   {% if t.status != 'done' %}
@@ -72,7 +74,39 @@
       <button class="btn btn-primary btn-block">{{ 'Save' if edit else 'Add task' }}</button>
     </form>
     {% if edit %}
-    <form method="post" action="{{ url_for('task_delete', tid=edit.id) }}" data-confirm="Delete this task?"><button class="btn-link danger">Delete task</button></form>
+    <section class="steps" id="steps" aria-labelledby="steps-h">
+      <div class="card-head"><h3 id="steps-h">Steps{% if steps %} <span class="count">{{ steps | selectattr('done') | list | length }}/{{ steps | length }}</span>{% endif %}</h3></div>
+      {% if steps %}
+      <div class="meter" aria-hidden="true"><span style="width: {{ (100 * (steps | selectattr('done') | list | length) / (steps | length)) | round | int }}%"></span></div>
+      <ul class="step-list">
+        {% for st in steps %}
+        <li class="{{ 'is-done' if st.done }}">
+          <form method="post" action="{{ url_for('step_toggle', sid=st.id) }}" data-step-toggle>
+            <input type="hidden" name="next" value="{{ url_for('tasks', edit=edit.id) }}#steps">
+            <button class="step-box {{ 'is-checked' if st.done }}" aria-pressed="{{ 'true' if st.done else 'false' }}" aria-label="{{ st.title }}"></button>
+          </form>
+          <span class="grow">{{ st.title | wikilinks_inline }}</span>
+          <form method="post" action="{{ url_for('step_delete', sid=st.id) }}"><input type="hidden" name="next" value="{{ url_for('tasks', edit=edit.id) }}"><button class="btn-link small" aria-label="Remove step: {{ st.title }}">Remove</button></form>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}<p class="hint">Break it into steps small enough to start in 2 minutes. One per line.</p>{% endif %}
+      <form method="post" action="{{ url_for('steps_add', tid=edit.id) }}" class="step-add">
+        <input type="hidden" name="next" value="{{ url_for('tasks', edit=edit.id) }}">
+        <label class="sr-only" for="step-new">New steps, one per line</label>
+        <textarea id="step-new" name="title" rows="2" placeholder="Add a step (one per line)" data-wikilinks></textarea>
+        <button class="btn btn-sm">Add</button>
+      </form>
+      {% if '- ' in (edit.notes or '') or '* ' in (edit.notes or '') %}
+      <form method="post" action="{{ url_for('steps_add', tid=edit.id) }}"><input type="hidden" name="next" value="{{ url_for('tasks', edit=edit.id) }}"><input type="hidden" name="from_notes" value="1"><button class="btn-link small">Turn the bullet points in the notes into steps</button></form>
+      {% endif %}
+    </section>
+    <div class="form-foot">
+      {% if edit.status != 'done' %}
+      <form method="post" action="{{ url_for('focus_pick') }}"><input type="hidden" name="task_id" value="{{ '' if focus_id == edit.id | string else edit.id }}"><input type="hidden" name="next" value="{{ url_for('tasks', edit=edit.id) }}#form"><button class="btn btn-sm">{{ 'Stop making this my one thing' if focus_id == edit.id | string else 'Make this my one thing' }}</button></form>
+      {% endif %}
+      <form method="post" action="{{ url_for('task_delete', tid=edit.id) }}" data-confirm="Delete this task?"><button class="btn-link danger">Delete task</button></form>
+    </div>
     {% endif %}
     {% if edit %}{% with mention_name = edit.title, inline = true %}{% include "_mentions.html" %}{% endwith %}{% endif %}
   </section>

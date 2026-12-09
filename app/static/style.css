@@ -1412,3 +1412,108 @@ body.is-board-dragging { user-select: none; cursor: grabbing; }
   .form-inline.board-new { flex-direction: column; align-items: stretch; }
   .board-new input { min-width: 0; }
 }
+
+/* ---------------------------------------------------------------- Focus tools */
+kbd { font-family: var(--mono); font-size: 11px; padding: 1px 5px; border-radius: 5px; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text-2); }
+
+/* Capture */
+.capture-btn {
+  display: flex; align-items: center; gap: var(--space-2); width: 100%; margin-bottom: var(--space-2);
+  padding: 9px var(--space-3); border-radius: 12px; border: 1px solid var(--border); background: transparent; color: var(--text-2);
+  font: inherit; font-weight: 550; cursor: pointer; text-align: left;
+}
+.capture-btn:hover { color: var(--text); background: var(--surface-2); }
+.capture-btn span { flex: 1; }
+.capture-btn .icon { color: var(--accent); }
+.capture-dialog { width: min(560px, calc(100vw - 32px)); padding: var(--space-5); border-radius: var(--radius-lg); border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); box-shadow: 0 30px 80px -20px rgba(0,0,0,.6); }
+.capture-dialog::backdrop { background: rgba(10, 8, 6, .55); backdrop-filter: blur(2px); }
+.capture-dialog h2 { font-size: 18px; }
+.capture-dialog textarea { width: 100%; }
+.capture-actions { display: flex; gap: var(--space-2); align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+.capture-actions .small { margin-right: auto; }
+.capture-error { color: var(--red); }
+.capture-list .list-row { flex-direction: column; align-items: stretch; gap: var(--space-2); }
+.capture-text { display: block; overflow-wrap: anywhere; }
+.capture-acts { display: flex; gap: 4px; flex-wrap: wrap; }
+
+/* One thing now */
+.one-thing { position: relative; overflow: hidden; border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); background:
+  radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, #f97316 16%, transparent), transparent 55%), var(--surface); }
+.one-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.one-head .eyebrow { display: inline-flex; gap: 6px; align-items: center; color: var(--accent-text); margin: 0; }
+.one-title { font-size: clamp(20px, 2.2vw, 26px); line-height: 1.25; margin: var(--space-2) 0 var(--space-1); max-width: 60ch; }
+.one-title a { color: var(--text); }
+.one-step { display: flex; gap: var(--space-3); align-items: flex-start; margin: var(--space-4) 0 0; padding: var(--space-3) var(--space-4); border-radius: var(--radius); background: var(--surface-2); max-width: 70ch; }
+.step-box { flex-shrink: 0; width: 22px; height: 22px; margin-top: 2px; border-radius: 6px; border: 2px solid var(--border-strong); background: transparent; cursor: pointer; position: relative; padding: 0; }
+.step-box:hover { border-color: var(--green); background: var(--green-soft); }
+.step-box.is-checked { background: var(--green); border-color: var(--green); }
+.step-box.is-checked::after { content: ""; position: absolute; left: 6px; top: 2px; width: 5px; height: 10px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.one-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; justify-content: space-between; margin-top: var(--space-4); }
+.focus-form, .one-more { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
+.check { display: inline-flex; gap: 6px; align-items: center; color: var(--text-2); }
+.one-pick { margin-top: var(--space-3); }
+.one-pick summary { cursor: pointer; color: var(--text-2); width: max-content; }
+.one-pick .form-inline { margin-top: var(--space-2); flex-direction: row; align-items: center; }
+.one-pick select { max-width: 100%; min-width: 0; flex: 1 1 260px; }
+.tasks-fold > summary { list-style: none; cursor: pointer; margin: 0; }
+.tasks-fold > summary::-webkit-details-marker { display: none; }
+.tasks-fold[open] > summary .small::after { content: " (hide)"; }
+.tasks-fold:not([open]) > summary { margin-bottom: 0; }
+.pill-steps { background: var(--green-soft); color: var(--green); }
+.pill-focus { background: var(--accent-soft); color: var(--accent-text); }
+
+/* Steps on a task */
+.steps { border-top: 1px solid var(--border); padding-top: var(--space-4); display: grid; gap: var(--space-3); }
+.steps h3 { font-size: 15px; }
+.step-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
+.step-list li { display: flex; gap: var(--space-3); align-items: flex-start; padding: 6px 0; }
+.step-list li.is-done .grow { color: var(--text-3); text-decoration: line-through; }
+.step-add { display: flex; gap: var(--space-2); align-items: flex-start; }
+.step-add textarea { flex: 1; min-height: 40px; }
+.form-foot { display: flex; gap: var(--space-3); align-items: center; justify-content: space-between; flex-wrap: wrap; }
+
+/* Focus pill */
+.focus-pill {
+  position: fixed; right: 20px; bottom: 20px; z-index: 60; display: flex; align-items: center; gap: var(--space-3);
+  padding: 8px 10px 8px 8px; border-radius: 999px; background: var(--surface-3); border: 1px solid var(--border-strong);
+  box-shadow: 0 18px 40px -16px rgba(0,0,0,.7); max-width: calc(100vw - 40px);
+}
+.focus-ring svg { width: 40px; height: 40px; display: block; transform: rotate(-90deg); }
+.focus-ring circle { fill: none; stroke: var(--border-strong); stroke-width: 3.5; }
+.focus-ring .focus-arc { stroke: #f97316; stroke-linecap: round; transition: stroke-dashoffset 1s linear; }
+.focus-text { display: grid; min-width: 0; }
+.focus-clock { font-weight: 700; font-size: 16px; font-variant-numeric: tabular-nums; }
+.focus-task { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+.focus-actions { display: flex; gap: 4px; }
+.focus-pill.is-done { border-color: #f97316; animation: focus-glow 2s ease-in-out 3; }
+@keyframes focus-glow { 50% { box-shadow: 0 0 0 6px rgba(249,115,22,.25), 0 18px 40px -16px rgba(0,0,0,.7); } }
+@media (prefers-reduced-motion: reduce) { .focus-pill.is-done { animation: none; } .focus-ring .focus-arc { transition: none; } }
+
+/* Nudges */
+.nudges { position: fixed; right: 20px; top: 20px; z-index: 70; display: grid; gap: var(--space-2); width: min(360px, calc(100vw - 40px)); }
+.nudge { padding: var(--space-3) var(--space-4); border-radius: var(--radius); background: var(--surface-3); border: 1px solid var(--border-strong); border-left: 4px solid #f97316; box-shadow: 0 18px 40px -16px rgba(0,0,0,.7); }
+.nudge-ok { border-left-color: var(--green); }
+.nudge-title { font-weight: 650; }
+.nudge-title a { color: var(--text); }
+.nudge-body { font-size: 13px; color: var(--text-2); margin-top: 2px; }
+.nudge-acts { display: flex; gap: var(--space-2); justify-content: flex-end; margin-top: var(--space-2); }
+.notify-row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.notify-row .hint { flex-basis: 100%; }
+
+/* TL;DR */
+.tldr { padding: var(--space-4) var(--space-5); border-radius: var(--radius-lg); background: var(--surface); border: 1px solid var(--border); border-left: 4px solid #f97316; }
+.tldr-head { display: flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; }
+.tldr-head h2 { font-size: 13px; letter-spacing: .06em; color: var(--accent-text); }
+.tldr ul { margin: var(--space-2) 0 0; padding-left: 1.2em; display: grid; gap: 6px; font-size: 16px; line-height: 1.5; max-width: 80ch; }
+.tldr-toggle { margin-top: var(--space-3); }
+.note-layout.is-folded, .note-layout.is-folded ~ form[data-confirm] { display: none; }
+@media (max-width: 640px) {
+  .focus-pill { left: 12px; right: 12px; bottom: 12px; border-radius: var(--radius-lg); }
+  .focus-task { max-width: none; }
+  .focus-actions { margin-left: auto; }
+  .nudges { top: auto; bottom: 90px; left: 12px; right: 12px; width: auto; }
+  .one-actions { flex-direction: column; align-items: stretch; }
+  .focus-form .btn, .one-more .btn { flex: 1; }
+  .one-more form { flex: 1; display: flex; }
+  .capture-btn kbd { display: none; }
+}

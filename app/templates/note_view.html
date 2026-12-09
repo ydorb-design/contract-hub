@@ -35,7 +35,18 @@
     <a class="btn btn-primary" href="{{ url_for('note_edit', nid=n.id) }}">Edit</a>
   </div>
 </header>
-<div class="detail-grid note-layout">
+{% if tldr %}
+{% set long_note = words > 220 %}
+<section class="tldr" aria-labelledby="tldr-h">
+  <div class="tldr-head">
+    <h2 id="tldr-h">TL;DR</h2>
+    <span class="small muted">{% if tldr_auto %}Picked from the note. <a href="{{ url_for('note_edit', nid=n.id) }}#tldr">Write your own</a>{% else %}Your summary{% endif %} · {{ ((words / 200) | round(0, 'ceil') | int) or 1 }} min read</span>
+  </div>
+  <ul>{% for p in tldr %}<li>{{ p | wikilinks_inline }}</li>{% endfor %}</ul>
+  {% if long_note %}<button type="button" class="btn btn-sm tldr-toggle" data-full-toggle aria-controls="note-body" aria-expanded="true">Hide full note</button>{% endif %}
+</section>
+{% endif %}
+<div class="detail-grid note-layout{{ ' is-long' if tldr and words > 220 }}">
 <nav class="note-toc" aria-label="In this note" data-toc-for="note-body" hidden>
   <p class="note-toc-title">In this note</p>
   <ol></ol>
