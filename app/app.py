@@ -31,11 +31,13 @@ from werkzeug.utils import secure_filename
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
+AUDIO_DIR = os.path.join(DATA_DIR, "audio")
 DB_PATH = os.path.join(DATA_DIR, "hub.db")
 TZ = ZoneInfo(os.environ.get("TZ", "Australia/Sydney"))
 APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
 
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+os.makedirs(AUDIO_DIR, exist_ok=True)
 
 app = Flask(__name__)
 app.config.update(
@@ -93,6 +95,8 @@ DEFAULT_SETTINGS = {
     "inbox_last_check": "",
     "inbox_status": "",
     "inbox_ok": "",
+    "podcast_token": "",
+    "podcast_base_url": "",
 }
 
 SCHEMA = """
@@ -142,6 +146,12 @@ CREATE TABLE IF NOT EXISTS accounts (
 CREATE TABLE IF NOT EXISTS inbox_files (
   id INTEGER PRIMARY KEY, path TEXT NOT NULL, sha TEXT NOT NULL, imported_at TEXT, summary TEXT, error TEXT,
   dismissed INTEGER DEFAULT 0, UNIQUE(path, sha));
+CREATE TABLE IF NOT EXISTS briefings (
+  id INTEGER PRIMARY KEY, file TEXT NOT NULL UNIQUE, title TEXT NOT NULL, description TEXT,
+  published TEXT, duration INTEGER DEFAULT 0, series TEXT, sort INTEGER DEFAULT 0, note_title TEXT,
+  listened_at TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS audio_files (
+  name TEXT PRIMARY KEY, sha TEXT, size INTEGER, synced_at TEXT);
 """
 
 
@@ -174,8 +184,14 @@ def init_db():
             conn.execute(f"ALTER TABLE tasks ADD COLUMN {col} TEXT DEFAULT ''")
     for k, v in DEFAULT_SETTINGS.items():
         conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (k, v))
+    conn.execute("UPDATE settings SET value=? WHERE key='podcast_token' AND value=''", (new_podcast_token(),))
     conn.commit()
     conn.close()
+
+
+def new_podcast_token():
+    import secrets
+    return secrets.token_urlsafe(24)
 
 
 def now():
@@ -1386,6 +1402,8 @@ SETTINGS_GROUPS = [
     ("tax", "Tax and holidays", "Tax-free threshold and public holidays", [
         ("", [("claims_tax_free_threshold", "Claiming the tax-free threshold from this job?"),
               ("public_holidays", "Public holidays (one per line)")])]),
+    ("listen", "Listen", "Address your phone uses for the private podcast feed", [
+        ("", [("podcast_base_url", "Hub address for the podcast feed")])]),
 ]
 TEXTAREAS = {"activities", "public_holidays"}
 SELECTS = {"tracker_day": [("thu", "Thursday"), ("mon", "Monday"), ("tue", "Tuesday"), ("wed", "Wednesday"),
@@ -1482,6 +1500,23 @@ def import_starter(conn, overwrite_settings, data=None, update_notes=False):
                       t.get("notes", ""), t.get("repeat", "") if t.get("repeat", "") in REPEATS else "",
                       t.get("repeat_until", ""), stamp))
         counts["tasks"] += 1
+    # Audio briefings: {"briefings": [{"file": "01-x.mp3", "title": ..., "description": ..., "published": "YYYY-MM-DD",
+    #   "duration": seconds, "series": ..., "sort": 1, "note": "Note title with the script"}]}
+    for b in data.get("briefings", []):
+        name = safe_audio_name(b.get("file", ""))
+        if not name or not b.get("title"):
+            continue
+        vals = (b["title"], b.get("description", ""), b.get("published", today().isoformat()), int(b.get("duration") or 0),
+                b.get("series", ""), int(b.get("sort") or 0), b.get("note", ""))
+        if conn.execute("SELECT 1 FROM briefings WHERE file=?", (name,)).fetchone():
+            if update_notes:
+                conn.execute("UPDATE briefings SET title=?, description=?, published=?, duration=?, series=?, sort=?, note_title=? "
+                             "WHERE file=?", vals + (name,))
+                counts["updated"] += 1
+            continue
+        conn.execute("INSERT INTO briefings(title, description, published, duration, series, sort, note_title, file, created_at) "
+                     "VALUES (?,?,?,?,?,?,?,?,?)", vals + (name, stamp))
+        counts["briefings"] = counts.get("briefings", 0) + 1
     # Mark existing tasks done: {"complete_tasks": ["Title", ...]}
     for title in data.get("complete_tasks", []):
         if conn.execute("UPDATE tasks SET status='done', completed_at=? WHERE title=? AND status != 'done'", (stamp, title)).rowcount:
@@ -1585,6 +1620,9 @@ def backup():
         z.write(snap, "hub.db")
         for name in os.listdir(UPLOAD_DIR):
             z.write(os.path.join(UPLOAD_DIR, name), f"uploads/{name}")
+        for name in os.listdir(AUDIO_DIR):
+            if not name.startswith("."):
+                z.write(os.path.join(AUDIO_DIR, name), f"audio/{name}")
     os.remove(snap)
     buf.seek(0)
     return send_file(buf, mimetype="application/zip", as_attachment=True,
@@ -2239,6 +2277,14 @@ def end_of_contract_delete():
             os.remove(os.path.join(UPLOAD_DIR, r["stored_name"]))
         except OSError:
             pass
+    for name in os.listdir(AUDIO_DIR):
+        try:
+            os.remove(os.path.join(AUDIO_DIR, name))
+        except OSError:
+            pass
+    q("DELETE FROM briefings")
+    q("DELETE FROM audio_files")
+    set_setting("podcast_token", new_podcast_token())
     q("UPDATE events SET note_id=NULL")
     for t in ("events", "notes", "contacts", "tasks", "links", "files", "accounts"):
         q(f"DELETE FROM {t}")
@@ -2337,7 +2383,7 @@ def admin_delete(aid):
 # ---------------------------------------------------------------- GitHub inbox
 
 def summarise_counts(c):
-    parts = [f"{c[k]} {k[:-1] if c[k] == 1 else k}" for k in ("notes", "contacts", "tasks", "links", "accounts") if c.get(k)]
+    parts = [f"{c[k]} {k[:-1] if c[k] == 1 else k}" for k in ("notes", "contacts", "tasks", "links", "accounts", "briefings") if c.get(k)]
     if c.get("updated"):
         parts.append(f"{c['updated']} updated")
     if c.get("matched"):
@@ -2391,10 +2437,45 @@ def inbox_check(db_path=DB_PATH):
                          (f["path"], f["sha"], stamp, summary, error))
             conn.commit()
             new += 1
-        status(f"Checked {len(files)} file{'s' if len(files) != 1 else ''}, imported {new} new", True)
+        audio_note = ""
+        try:
+            got = sync_audio(conn)
+            if got:
+                audio_note = f", {got} new audio file{'s' if got != 1 else ''}"
+        except RuntimeError as e:
+            audio_note = f". Audio failed: {e}"
+        status(f"Checked {len(files)} file{'s' if len(files) != 1 else ''}, imported {new} new{audio_note}", True)
         return "ok"
     finally:
         conn.close()
+
+
+def safe_audio_name(name):
+    name = secure_filename(str(name or "").rsplit("/", 1)[-1])
+    return name if name.lower().endswith(inbox.AUDIO_EXTS) else ""
+
+
+def sync_audio(conn):
+    """Download new or changed audio files from the inbox's audio folder into DATA_DIR/audio."""
+    got = 0
+    for f in inbox.list_audio():
+        name = safe_audio_name(f["name"])
+        if not name:
+            continue
+        row = conn.execute("SELECT sha FROM audio_files WHERE name=?", (name,)).fetchone()
+        if row and row[0] == f["sha"] and os.path.exists(os.path.join(AUDIO_DIR, name)):
+            continue
+        data = inbox.download_bytes(f["path"])
+        tmp = os.path.join(AUDIO_DIR, f".{name}.part")
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, os.path.join(AUDIO_DIR, name))
+        conn.execute("INSERT INTO audio_files(name, sha, size, synced_at) VALUES (?,?,?,?) "
+                     "ON CONFLICT(name) DO UPDATE SET sha=excluded.sha, size=excluded.size, synced_at=excluded.synced_at",
+                     (name, f["sha"], len(data), now().isoformat(timespec="seconds")))
+        conn.commit()
+        got += 1
+    return got
 
 
 def start_inbox_background():
@@ -2429,7 +2510,7 @@ def inbox_notice():
     rows = db().execute("SELECT * FROM inbox_files WHERE dismissed=0 ORDER BY id").fetchall()
     if not rows:
         return None
-    total = {"notes": 0, "contacts": 0, "tasks": 0, "links": 0, "accounts": 0, "updated": 0, "matched": 0, "removed": 0}
+    total = {"notes": 0, "contacts": 0, "tasks": 0, "links": 0, "accounts": 0, "briefings": 0, "updated": 0, "matched": 0, "removed": 0}
     names, errors = [], []
     for r in rows:
         name = r["path"].rsplit("/", 1)[-1]
@@ -2466,6 +2547,160 @@ def inbox_dismiss():
 def settings_fresh(key):
     row = db().execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
     return row[0] if row else ""
+
+
+# ---------------------------------------------------------------- listen: audio briefings and private podcast feed
+
+def briefing_rows():
+    rows = db().execute("SELECT * FROM briefings ORDER BY series, sort, published, id").fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        path = os.path.join(AUDIO_DIR, r["file"])
+        d["ready"] = os.path.exists(path)
+        d["size"] = os.path.getsize(path) if d["ready"] else 0
+        note = db().execute("SELECT id FROM notes WHERE title=?", (r["note_title"],)).fetchone() if r["note_title"] else None
+        d["note_id"] = note["id"] if note else None
+        out.append(d)
+    return out
+
+
+def podcast_base():
+    base = (settings().get("podcast_base_url") or "").strip().rstrip("/")
+    return base or request.url_root.rstrip("/")
+
+
+def podcast_feed_url():
+    return f"{podcast_base()}/podcast/{settings().get('podcast_token', '')}/feed.xml"
+
+
+def check_podcast_token(token):
+    real = settings().get("podcast_token", "")
+    if not real or settings().get("nri_data_deleted") or not hmac.compare_digest(token.encode(), real.encode()):
+        abort(404)
+
+
+@app.template_filter("mins")
+def mins_filter(seconds):
+    seconds = int(seconds or 0)
+    return f"{seconds // 60}:{seconds % 60:02d}" if seconds else ""
+
+
+@app.route("/listen")
+@login_required
+def listen():
+    rows = briefing_rows()
+    series = []
+    for r in rows:
+        name = r["series"] or "Briefings"
+        if not series or series[-1][0] != name:
+            series.append((name, []))
+        series[-1][1].append(r)
+    return render_template("listen.html", series=series, feed_url=podcast_feed_url(), total=len(rows),
+                           listened=sum(1 for r in rows if r["listened_at"]), inbox_on=inbox.enabled())
+
+
+@app.route("/listen/<int:bid>/played", methods=["POST"])
+@login_required
+def listen_played(bid):
+    r = db().execute("SELECT listened_at FROM briefings WHERE id=?", (bid,)).fetchone() or abort(404)
+    db().execute("UPDATE briefings SET listened_at=? WHERE id=?",
+                 ("" if r["listened_at"] else now().isoformat(timespec="seconds"), bid))
+    db().commit()
+    if request.form.get("quiet"):
+        return ("", 204)
+    return redirect(url_for("listen") + f"#b{bid}")
+
+
+@app.route("/listen/<int:bid>/delete", methods=["POST"])
+@login_required
+def listen_delete(bid):
+    r = db().execute("SELECT file FROM briefings WHERE id=?", (bid,)).fetchone() or abort(404)
+    db().execute("DELETE FROM briefings WHERE id=?", (bid,))
+    db().execute("DELETE FROM audio_files WHERE name=?", (r["file"],))
+    db().commit()
+    try:
+        os.remove(os.path.join(AUDIO_DIR, r["file"]))
+    except OSError:
+        pass
+    flash("Removed the briefing and its audio.")
+    return redirect(url_for("listen"))
+
+
+@app.route("/audio/<path:name>")
+@login_required
+def audio_file(name):
+    name = safe_audio_name(name) or abort(404)
+    return send_from_directory(AUDIO_DIR, name, conditional=True, max_age=0)
+
+
+@app.route("/podcast/reset", methods=["POST"])
+@login_required
+def podcast_reset():
+    set_setting("podcast_token", new_podcast_token())
+    db().commit()
+    flash("Made a new feed address. The old one no longer works, so subscribe again with the new one.")
+    return redirect(request.form.get("next") or url_for("listen"))
+
+
+@app.route("/podcast/<token>/feed.xml")
+def podcast_feed(token):
+    check_podcast_token(token)
+    from email.utils import format_datetime
+    from xml.sax.saxutils import escape
+    s_ = settings()
+    base = f"{podcast_base()}/podcast/{token}"
+    title = f"{s_.get('client_name') or 'Contract'} briefings"
+    items = []
+    for r in reversed(briefing_rows()):
+        if not r["ready"]:
+            continue
+        pub = parse_date(r["published"]) or today()
+        # Keep episodes of one day in their listening order.
+        stamp = datetime(pub.year, pub.month, pub.day, 7, 0, tzinfo=TZ) + timedelta(minutes=int(r["sort"] or 0))
+        mime = "audio/mp4" if r["file"].lower().endswith(".m4a") else "audio/mpeg"
+        items.append(
+            "<item>"
+            f"<title>{escape(r['title'])}</title>"
+            f"<description>{escape(r['description'] or '')}</description>"
+            f"<guid isPermaLink=\"false\">contract-hub-{escape(r['file'])}</guid>"
+            f"<pubDate>{format_datetime(stamp)}</pubDate>"
+            f"<enclosure url=\"{escape(base)}/audio/{escape(r['file'])}\" length=\"{r['size']}\" type=\"{mime}\"/>"
+            + (f"<itunes:duration>{int(r['duration'])}</itunes:duration>" if r["duration"] else "")
+            + (f"<itunes:episode>{int(r['sort'])}</itunes:episode>" if r["sort"] else "")
+            + "<itunes:explicit>false</itunes:explicit>"
+            "</item>")
+    xml = ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+           "<rss version=\"2.0\" xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\">"
+           "<channel>"
+           f"<title>{escape(title)}</title>"
+           f"<link>{escape(podcast_base())}/listen</link>"
+           "<description>Private audio briefings from Contract Hub. Don't share this feed.</description>"
+           "<language>en-au</language>"
+           "<itunes:block>Yes</itunes:block>"
+           "<itunes:explicit>false</itunes:explicit>"
+           f"<itunes:image href=\"{escape(base)}/cover.png\"/>"
+           + "".join(items) +
+           "</channel></rss>")
+    resp = Response(xml, mimetype="application/rss+xml")
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return resp
+
+
+@app.route("/podcast/<token>/audio/<path:name>")
+def podcast_audio(token, name):
+    check_podcast_token(token)
+    name = safe_audio_name(name) or abort(404)
+    resp = send_from_directory(AUDIO_DIR, name, conditional=True, max_age=0)
+    resp.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return resp
+
+
+@app.route("/podcast/<token>/cover.png")
+def podcast_cover(token):
+    check_podcast_token(token)
+    return send_from_directory(os.path.join(app.root_path, "static"), "podcast-cover.png", max_age=86400)
 
 
 # ---------------------------------------------------------------- graph
