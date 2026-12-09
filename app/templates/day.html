@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ d.strftime('%a %-d %b') }}{% endblock %}
 {% block content %}
+{% from "_messages.html" import message_item, message_form %}
 <header class="page-head">
   <div>
     <p class="eyebrow">{% if is_today %}Today{% else %}Daily page{% endif %}</p>
@@ -57,6 +58,14 @@
   </div>
 
   <div class="stack">
+    <section class="card msg-card" id="pinned">
+      <div class="card-head"><h2>Pinned messages{% if pinned_msgs %} <span class="count">{{ pinned_msgs | length }}</span>{% endif %}</h2><a href="{{ url_for('messages_page') }}">All</a></div>
+      {% if pinned_msgs %}
+      <ul class="msg-list" data-limit="3">{% for m in pinned_msgs %}{{ message_item(m, request.path ~ '#pinned') }}{% endfor %}</ul>
+      {% else %}<p class="hint">Keep important messages here, like links someone sent you.</p>{% endif %}
+      {{ message_form(request.path ~ '#pinned', day=iso) }}
+    </section>
+
     <section class="card">
       <div class="card-head"><h2>Tasks</h2><a href="{{ url_for('tasks') }}">All tasks</a></div>
       {% set groups = [('Overdue', overdue), ('Due', due), ('In progress', doing), ('Done', completed)] %}

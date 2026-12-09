@@ -1,0 +1,29 @@
+{% macro message_item(m, next_url) %}
+<li class="msg {% if not m.pinned %}is-unpinned{% endif %}">
+  <div class="msg-head">
+    <span class="msg-from">{% if m.sender %}{{ m.sender | wikilinks_inline }}{% else %}Message{% endif %}</span>
+    {% if m.received %}<span class="msg-date">{{ m.received | au_date }}</span>{% endif %}
+    <span class="msg-actions">
+      {% if m.url %}<a class="icon-btn" href="{{ m.url }}" target="_blank" rel="noopener noreferrer" title="Open link" aria-label="Open link from {{ m.sender or 'message' }}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a>{% endif %}
+      <form method="post" action="{{ url_for('message_pin', mid=m.id) }}"><input type="hidden" name="next" value="{{ next_url }}"><button class="icon-btn" title="{{ 'Unpin' if m.pinned else 'Pin' }}" aria-label="{{ 'Unpin' if m.pinned else 'Pin' }} message from {{ m.sender or 'unknown' }}">{% if m.pinned %}<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>{% else %}<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/></svg>{% endif %}</button></form>
+    </span>
+  </div>
+  <div class="msg-body prose">{{ m.body | markdown }}</div>
+</li>
+{% endmacro %}
+
+{% macro message_form(next_url, open=false, day="") %}
+<details class="msg-add" {% if open %}open{% endif %}>
+  <summary>+ Pin a message</summary>
+  <form method="post" action="{{ url_for('message_save') }}" class="stack-sm">
+    <input type="hidden" name="next" value="{{ next_url }}">
+    <div class="field"><label for="msg-body">Message</label><textarea id="msg-body" name="body" rows="3" data-wikilinks required placeholder="Paste the message. [[links]] work."></textarea></div>
+    <div class="form-grid two">
+      <div class="field"><label for="msg-sender">From</label><input id="msg-sender" name="sender" placeholder="e.g. [[Annalise]]"></div>
+      <div class="field"><label for="msg-date">Received</label><input id="msg-date" type="date" name="received" value="{{ day }}"></div>
+    </div>
+    <div class="field"><label for="msg-url">Link <span class="muted">(optional)</span></label><input id="msg-url" type="url" name="url" placeholder="https://"></div>
+    <button class="btn btn-primary btn-block">Pin message</button>
+  </form>
+</details>
+{% endmacro %}
