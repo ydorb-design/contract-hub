@@ -247,3 +247,35 @@ document.querySelectorAll("[data-copy]").forEach(function (btn) {
     document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); done(); } catch (e) {} ta.remove();
   });
 });
+
+// Listen page: playback speed (remembered), mark listened when an episode ends.
+(function () {
+  var audios = document.querySelectorAll(".briefing-audio");
+  if (!audios.length) return;
+  var saved = "1";
+  try { saved = localStorage.getItem("hub-listen-speed") || "1"; } catch (e) {}
+  function setSpeed(rate) {
+    audios.forEach(function (a) { a.playbackRate = parseFloat(rate); a.defaultPlaybackRate = parseFloat(rate); });
+    document.querySelectorAll("[data-speed]").forEach(function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-speed") === rate ? "true" : "false"); });
+    try { localStorage.setItem("hub-listen-speed", rate); } catch (e) {}
+  }
+  document.querySelectorAll("[data-speed]").forEach(function (b) {
+    b.addEventListener("click", function () { setSpeed(b.getAttribute("data-speed")); });
+  });
+  setSpeed(saved);
+  audios.forEach(function (a) {
+    a.addEventListener("play", function () {
+      a.playbackRate = parseFloat(saved = (localStorage.getItem("hub-listen-speed") || saved));
+      audios.forEach(function (o) { if (o !== a) o.pause(); });
+    });
+    a.addEventListener("ended", function () {
+      if (a.getAttribute("data-listened")) return;
+      var body = new FormData(); body.append("quiet", "1");
+      fetch(a.getAttribute("data-played-url"), { method: "POST", body: body, credentials: "same-origin" }).then(function () {
+        a.setAttribute("data-listened", "1");
+        var card = a.closest(".briefing"); if (card) card.classList.add("is-listened");
+        var btn = card && card.querySelector(".check-btn"); if (btn) btn.classList.add("is-checked");
+      });
+    });
+  });
+})();
