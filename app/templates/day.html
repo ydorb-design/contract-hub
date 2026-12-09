@@ -63,7 +63,7 @@
       {% set ns = namespace(any=false) %}
       {% for label, rows in groups if rows %}{% set ns.any = true %}
       <h3 class="acc-sub">{{ label }}</h3>
-      <ul class="list day-tasks">
+      <ul class="list day-tasks" data-limit="{{ 3 if label == 'Done' else 5 }}">
         {% for t in rows %}
         <li class="list-row"><div class="grow"><a class="row-title {% if t.status == 'done' %}is-done{% endif %}" href="{{ url_for('tasks', edit=t.id) }}#form">{{ t.title | plain_links }}</a>{% if label == 'Overdue' %}<span class="row-meta overdue">Due {{ t.due_date | au_date }}</span>{% endif %}</div></li>
         {% endfor %}

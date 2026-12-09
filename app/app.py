@@ -576,7 +576,12 @@ def dashboard():
     end = parse_date(settings().get("contract_end"))
     meetings = q("SELECT * FROM events WHERE cancelled=0 AND all_day=0 AND end >= ? ORDER BY start LIMIT 6",
                  (now().strftime("%Y-%m-%dT%H:%M"),)).fetchall()
-    return render_template("dashboard.html", inbox_note=inbox_notice(), tracker=tracker_reminder(), contract_end=end_of_contract_status(), meetings=meetings, calendar_on=bool(settings().get("ics_url")), week_hours=week_hours, month_hours=month_hours,
+    hr = now().hour
+    greeting = "Good morning" if hr < 12 else ("Good afternoon" if hr < 17 else "Good evening")
+    open_count = q("SELECT COUNT(*) FROM tasks WHERE status != 'done'").fetchone()[0]
+    overdue_count = q("SELECT COUNT(*) FROM tasks WHERE status != 'done' AND due_date IS NOT NULL AND due_date != '' AND due_date < ?",
+                      (t.isoformat(),)).fetchone()[0]
+    return render_template("dashboard.html", greeting=greeting, open_count=open_count, overdue_count=overdue_count, inbox_note=inbox_notice(), tracker=tracker_reminder(), contract_end=end_of_contract_status(), meetings=meetings, calendar_on=bool(settings().get("ics_url")), week_hours=week_hours, month_hours=month_hours,
                            ps=ps, pe=pe, period_hours=period_hours, period_gross=pay_split(period_hours)[0],
                            month_gross=pay_split(month_hours)[0], reminder=reminder,
                            days_left=working_days_left(end) if end else None,
@@ -1223,7 +1228,8 @@ def tasks():
     edit_id = request.args.get("edit", type=int)
     edit = db().execute("SELECT * FROM tasks WHERE id=?", (edit_id,)).fetchone() if edit_id else None
     mentions = backlinks(edit["title"], exclude=("task", edit["id"])) if edit else []
-    return render_template("tasks.html", cols=cols, edit=edit, show_done=show_done, today=today().isoformat(), repeats=REPEATS,
+    show_form = bool(edit) or request.args.get("new") == "1"
+    return render_template("tasks.html", cols=cols, edit=edit, show_done=show_done, show_form=show_form, today=today().isoformat(), repeats=REPEATS,
                            mentions=mentions)
 
 
@@ -1656,6 +1662,20 @@ def day_label(value):
     if d == t + timedelta(days=1):
         return "Tomorrow"
     return d.strftime("%a %-d %b")
+
+
+@app.template_filter("chip_day")
+def chip_day(value):
+    """Short day for date chips: Today, Tmrw, or 'Thu 10'."""
+    d = parse_date((value or "")[:10])
+    if not d:
+        return ""
+    t = today()
+    if d == t:
+        return "Today"
+    if d == t + timedelta(days=1):
+        return "Tmrw"
+    return d.strftime("%a %-d")
 
 
 def mask_url(url):

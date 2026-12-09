@@ -207,7 +207,7 @@
   document.querySelector("[data-fit]").addEventListener("click", fit);
   document.getElementById("graph-find").addEventListener("input", function (ev) { find = ev.target.value.trim().toLowerCase(); draw(); });
   window.addEventListener("resize", resize);
-  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function () { colours = {}; draw(); });
+  document.addEventListener("themechange", function () { colours = {}; draw(); });
 
   fetch("/api/graph", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (data) {
     all = data; seed(); resize(); view.x = W / 2; view.y = H / 2; filter();

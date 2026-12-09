@@ -28,7 +28,7 @@
 
 <section class="card flush">
   {% if rows %}
-  <ul class="list list-lg">
+  <ul class="list list-lg" data-limit="20">
     {% for n in rows %}
     <li class="list-row">
       <span class="kind kind-{{ n.kind }}">{{ {'note': 'Note', 'meeting': 'Meeting', 'doc': 'Doc', 'daily': 'Daily'}[n.kind] }}</span>
@@ -36,8 +36,11 @@
         <a class="row-title" href="{{ url_for('day_view', day=n.note_date) if n.kind == 'daily' else url_for('note_view', nid=n.id) }}">{{ n.title }}</a>
         <span class="row-meta">
           {{ n.note_date | au_date }}
-          {% if n.attendees %} · {{ n.attendees }}{% endif %}
-          {% for t in (n.tags or '').split(',') if t.strip() %}<a class="pill pill-tag" href="{{ url_for('tag_view', tag=t | tag_slug) }}">#{{ t | tag_slug }}</a>{% endfor %}
+          {% set people = (n.attendees or '').split(',') | select('ne', '') | list %}
+          {% if people %}<span title="{{ n.attendees }}">· {{ people | length }} {{ 'person' if people | length == 1 else 'people' }}</span>{% endif %}
+          {% set tags = (n.tags or '').split(',') | map('trim') | select | list %}
+          {% for t in tags[:2] %}<a class="pill pill-tag" href="{{ url_for('tag_view', tag=t | tag_slug) }}">#{{ t | tag_slug }}</a>{% endfor %}
+          {% if tags | length > 2 %}<span class="pill" title="{{ tags[2:] | join(', ') }}">+{{ tags | length - 2 }}</span>{% endif %}
         </span>
       </div>
       {% if n.pinned %}<form method="post" action="{{ url_for('note_pin', nid=n.id) }}" class="pin-form"><input type="hidden" name="next" value="{{ request.full_path }}"><button class="pin pin-btn" title="Unpin “{{ n.title }}”" aria-label="Unpin {{ n.title }}">Pinned <span aria-hidden="true">×</span></button></form>{% endif %}

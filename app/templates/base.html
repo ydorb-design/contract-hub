@@ -4,23 +4,32 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}{% endblock %}{% if s %} · {{ s.client_name }}{% endif %}</title>
+  <script>(function(){try{var t=localStorage.getItem("hub-theme");if(t!=="light"&&t!=="dark")t="dark";document.documentElement.setAttribute("data-theme",t);}catch(e){document.documentElement.setAttribute("data-theme","dark");}})();</script>
+  <meta name="theme-color" content="#0f0e0d">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230f6b62'/><path d='M9 16h14M16 9v14' stroke='white' stroke-width='3' stroke-linecap='round'/></svg>">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23f97316'/><path d='M9 16h14M16 9v14' stroke='white' stroke-width='3' stroke-linecap='round'/></svg>">
 </head>
 <body>
-{% set nav = [
-  ('dashboard', 'Overview', url_for('dashboard')),
-  ('day_view', 'Today', url_for('day_view')),
-  ('timesheet', 'Timesheet', url_for('timesheet')),
-  ('pay', 'Pay', url_for('pay')),
-  ('tasks', 'Tasks', url_for('tasks')),
-  ('notes', 'Notes & meetings', url_for('notes')),
-  ('calendar', 'Calendar', url_for('calendar_page')),
-  ('listen', 'Listen', url_for('listen')),
-  ('contacts', 'Contacts', url_for('simple_list', kind='contacts')),
-  ('links', 'Links', url_for('simple_list', kind='links')),
-  ('files', 'Files', url_for('files')),
-  ('admin_page', 'Admin', url_for('admin_page')),
+{% from "_icons.html" import icon %}
+{% set nav_groups = [
+  ('', [
+    ('dashboard', 'Overview', url_for('dashboard'), 'home'),
+    ('day_view', 'Today', url_for('day_view'), 'sun'),
+    ('tasks', 'Tasks', url_for('tasks'), 'check'),
+    ('notes', 'Notes & meetings', url_for('notes'), 'note'),
+    ('calendar', 'Calendar', url_for('calendar_page'), 'calendar'),
+    ('listen', 'Listen', url_for('listen'), 'headphones'),
+  ]),
+  ('Time and pay', [
+    ('timesheet', 'Timesheet', url_for('timesheet'), 'clock'),
+    ('pay', 'Pay', url_for('pay'), 'wallet'),
+  ]),
+  ('Reference', [
+    ('contacts', 'Contacts', url_for('simple_list', kind='contacts'), 'users'),
+    ('links', 'Links', url_for('simple_list', kind='links'), 'link'),
+    ('files', 'Files', url_for('files'), 'folder'),
+    ('admin_page', 'Admin', url_for('admin_page'), 'key'),
+  ]),
 ] %}
 {% set section = (request.view_args or {}).get('kind') if request.endpoint in ('simple_list',) else request.endpoint %}
 <div class="shell">
@@ -40,13 +49,16 @@
     </form>
 
     <nav aria-label="Main">
+      {% for group, items in nav_groups %}
+      {% if group %}<p class="nav-group">{{ group }}</p>{% endif %}
       <ul>
-      {% for key, label, href in nav %}
-        {% set active = section == key or (key == 'notes' and request.endpoint in ('note_view', 'note_edit', 'tags_page', 'tag_view', 'graph_page')) or (key == 'calendar' and request.endpoint == 'meeting_view') or (key == 'timesheet' and request.endpoint in ('time_edit', 'time_report'))  %}
-        <li><a href="{{ href }}" {% if active %}aria-current="page"{% endif %}>{{ label }}</a></li>
+      {% for key, label, href, ic in items %}
+        {% set active = section == key or (key == 'notes' and request.endpoint in ('note_view', 'note_edit', 'tags_page', 'tag_view', 'graph_page', 'transcript_import')) or (key == 'calendar' and request.endpoint == 'meeting_view') or (key == 'timesheet' and request.endpoint in ('time_edit', 'time_report')) or (key == 'contacts' and request.endpoint == 'contact_view') %}
+        <li><a href="{{ href }}" {% if active %}aria-current="page"{% endif %}>{{ icon(ic) }}<span>{{ label }}</span></a></li>
       {% endfor %}
-        <li class="show-sm"><a href="{{ url_for('settings_page') }}" {% if request.endpoint == 'settings_page' %}aria-current="page"{% endif %}>Settings</a></li>
+      {% if loop.last %}<li class="show-sm"><a href="{{ url_for('settings_page') }}" {% if request.endpoint == 'settings_page' %}aria-current="page"{% endif %}>{{ icon('settings') }}<span>Settings</span></a></li>{% endif %}
       </ul>
+      {% endfor %}
     </nav>
 
     <div class="timer {% if timer_elapsed is not none %}is-running{% endif %}">
@@ -63,22 +75,26 @@
           <button class="btn-link small">Discard</button>
         </form>
       {% else %}
-        <form method="post" action="{{ url_for('timer_start') }}" class="stack-sm">
-          <label class="sr-only" for="timer-activity">Activity</label>
-          <select id="timer-activity" name="activity">
-            {% for a in activity_list %}<option>{{ a }}</option>{% endfor %}
-          </select>
-          <label class="sr-only" for="timer-desc">What are you working on?</label>
-          <input id="timer-desc" name="description" placeholder="Working on…">
-          <button class="btn btn-block">Start timer</button>
-        </form>
+        <details class="timer-start">
+          <summary>{{ icon('play', 16) }}<span>Start timer</span></summary>
+          <form method="post" action="{{ url_for('timer_start') }}" class="stack-sm">
+            <label class="sr-only" for="timer-activity">Activity</label>
+            <select id="timer-activity" name="activity">
+              {% for a in activity_list %}<option>{{ a }}</option>{% endfor %}
+            </select>
+            <label class="sr-only" for="timer-desc">What are you working on?</label>
+            <input id="timer-desc" name="description" placeholder="Working on…">
+            <button class="btn btn-primary btn-block">Start</button>
+          </form>
+        </details>
       {% endif %}
     </div>
 
     <div class="sidebar-foot">
-      <a class="hide-sm" href="{{ url_for('settings_page') }}" {% if request.endpoint == 'settings_page' %}aria-current="page"{% endif %}>Settings</a>
+      <a class="hide-sm" href="{{ url_for('settings_page') }}" {% if request.endpoint == 'settings_page' %}aria-current="page"{% endif %}>{{ icon('settings') }}<span>Settings</span></a>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light mode">{{ icon('sun') }}{{ icon('moon') }}</button>
       {% if auth_enabled %}
-      <form method="post" action="{{ url_for('logout') }}"><button class="btn-link">Log out</button></form>
+      <form method="post" action="{{ url_for('logout') }}"><button class="btn-link" aria-label="Log out" title="Log out">{{ icon('logout') }}</button></form>
       {% endif %}
     </div>
   </aside>
