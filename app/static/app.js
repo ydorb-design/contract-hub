@@ -325,3 +325,37 @@ document.querySelectorAll("[data-copy]").forEach(function (btn) {
     });
   });
 })();
+
+/* Note contents: builds "In this note" from the note's headings (shown on wide screens). */
+(function () {
+  var nav = document.querySelector("[data-toc-for]");
+  if (!nav) return;
+  var body = document.getElementById(nav.getAttribute("data-toc-for"));
+  if (!body) return;
+  var heads = Array.prototype.slice.call(body.querySelectorAll("h1, h2, h3"));
+  if (heads.length < 3) return;
+  var list = nav.querySelector("ol"), used = {}, links = [];
+  heads.forEach(function (h) {
+    var base = (h.textContent || "section").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "section";
+    var id = h.id || base, n = 2;
+    while (used[id] || (!h.id && document.getElementById(id))) id = base + "-" + n++;
+    used[id] = true; h.id = id;
+    var li = document.createElement("li");
+    li.className = "toc-" + h.tagName.toLowerCase();
+    var a = document.createElement("a");
+    a.href = "#" + id; a.textContent = h.textContent;
+    li.appendChild(a); list.appendChild(li); links.push(a);
+  });
+  nav.hidden = false;
+  document.body.classList.add("has-toc");
+  if (!("IntersectionObserver" in window)) return;
+  var current = null;
+  var io = new IntersectionObserver(function (entries) {
+    entries.forEach(function (e) {
+      if (!e.isIntersecting) return;
+      var a = list.querySelector('a[href="#' + e.target.id + '"]');
+      if (a && a !== current) { if (current) current.removeAttribute("aria-current"); a.setAttribute("aria-current", "location"); current = a; }
+    });
+  }, { rootMargin: "0px 0px -70% 0px" });
+  heads.forEach(function (h) { io.observe(h); });
+})();

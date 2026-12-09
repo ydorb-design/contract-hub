@@ -29,8 +29,12 @@
     <a class="btn btn-primary" href="{{ url_for('note_edit', nid=n.id) }}">Edit</a>
   </div>
 </header>
-<div class="detail-grid">
-<article class="card prose" data-read-aloud>
+<div class="detail-grid note-layout">
+<nav class="note-toc" aria-label="In this note" data-toc-for="note-body" hidden>
+  <p class="note-toc-title">In this note</p>
+  <ol></ol>
+</nav>
+<article class="card prose" id="note-body" data-read-aloud>
   {{ n.body | markdown if n.body else '' }}
   {% if not n.body %}<p class="empty">Empty. <a href="{{ url_for('note_edit', nid=n.id) }}">Add content</a></p>{% endif %}
 </article>

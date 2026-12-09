@@ -99,7 +99,7 @@
     </div>
   </aside>
 
-  <main class="main" id="main">
+  <main class="main" id="main" data-page="{{ request.endpoint or '' }}">
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% for cat, msg in messages %}
         <div class="toast {% if cat == 'error' %}toast-error{% endif %}" role="status">{{ msg }}</div>

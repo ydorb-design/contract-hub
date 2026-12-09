@@ -1216,3 +1216,85 @@ a.wikilink { color: var(--accent-text); text-decoration-color: color-mix(in srgb
 }
 @media (prefers-reduced-motion: reduce) { [data-read-aloud].ra-focus-on * { transition: none; } }
 .prose > .ra-bar + * { margin-top: 0; }
+
+/* =====================================================================
+   Wide screens (Dec 2026): content centred in the space beside the sidebar,
+   page widths by page type, more columns as space allows. Body text stays
+   at a readable measure (about 70 to 80 characters).
+   ===================================================================== */
+.main { max-width: none; --page-max: 1560px; }
+.main > * { max-width: var(--page-max); margin-inline: auto; }
+.main[data-page="settings_page"], .main[data-page="timesheet"], .main[data-page="pay"], .main[data-page="admin_page"],
+.main[data-page="time_edit"], .main[data-page="time_report"], .main[data-page="note_edit"], .main[data-page="messages_page"],
+.main[data-page="listen"] { --page-max: 1320px; }
+.main[data-page="note_view"], .main[data-page="meeting_view"], .main[data-page="contact_view"] { --page-max: 1480px; }
+
+/* Note page: contents | body | linked mentions */
+.note-toc { font-size: 13px; }
+.note-toc-title { font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); margin-bottom: var(--space-2); }
+.note-toc ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; border-left: 1px solid var(--border); }
+.note-toc a { display: block; padding: 5px var(--space-3); margin-left: -1px; border-left: 2px solid transparent; color: var(--text-3); line-height: 1.35; }
+.note-toc .toc-h3 a { padding-left: calc(var(--space-3) + 12px); font-size: 12.5px; }
+.note-toc a:hover { color: var(--text); text-decoration: none; }
+.note-toc a[aria-current] { color: var(--accent-text); border-left-color: var(--accent); }
+.note-layout > .prose { max-width: none; }
+.note-layout .prose > :not(.ra-bar) { max-width: 82ch; }
+.prose :is(h1, h2, h3) { scroll-margin-top: 80px; }
+.note-toc { display: none; }
+@media (min-width: 1400px) {
+  .detail-grid { grid-template-columns: minmax(0, 1fr) 340px; gap: var(--space-6); }
+  .note-layout { grid-template-columns: minmax(0, 1fr) 340px; }
+  .has-toc .note-layout { grid-template-columns: 200px minmax(0, 1fr) 320px; }
+  .has-toc .note-toc { display: block; position: sticky; top: var(--space-5); align-self: start; max-height: calc(100vh - 48px); overflow-y: auto; }
+  .prose { font-size: 15.5px; }
+}
+@media (min-width: 1800px) {
+  .main { padding-inline: var(--space-8); }
+  .main[data-page="note_view"], .main[data-page="meeting_view"], .main[data-page="contact_view"] { --page-max: 1560px; }
+  .has-toc .note-layout { grid-template-columns: 220px minmax(0, 1fr) 360px; }
+  .prose { font-size: 16px; }
+}
+
+/* Overview: three columns once there's room */
+@media (min-width: 1700px) {
+  .dash-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .dash-col { display: contents; }
+  .dash-meetings { grid-column: 1; grid-row: 1; }
+  .dash-tasks { grid-column: 2; grid-row: 1; }
+  .dash-notes { grid-column: 3; grid-row: 1; }
+}
+@media (min-width: 2200px) {
+  .main { --page-max: 2000px; }
+  .main[data-page="settings_page"], .main[data-page="timesheet"], .main[data-page="pay"], .main[data-page="admin_page"],
+  .main[data-page="time_edit"], .main[data-page="time_report"], .main[data-page="note_edit"], .main[data-page="messages_page"],
+  .main[data-page="listen"] { --page-max: 1440px; }
+  .stats-3 { grid-template-columns: 1.4fr 1fr 1fr; }
+}
+
+/* Notes list: rows flow into columns on wide screens */
+@media (min-width: 1700px) {
+  .main[data-page="notes"] .list-lg { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-6); }
+  .main[data-page="notes"] .list-lg .list-row:nth-child(2) { border-top: 0; }
+  .main[data-page="notes"] .card.flush .list-row { padding-inline: var(--space-5); }
+}
+@media (min-width: 2400px) {
+  .main[data-page="notes"] .list-lg { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .main[data-page="notes"] .list-lg .list-row:nth-child(3) { border-top: 0; }
+}
+
+/* Today: two even columns on wide screens */
+@media (min-width: 1700px) {
+  .main[data-page="day_view"] .detail-grid { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+}
+@media (min-width: 2400px) {
+  .main[data-page="day_view"] .detail-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
+
+/* Tasks: wider lanes get a two-up task grid in To do */
+@media (min-width: 2400px) {
+  .board #lane-todo .task-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .board { grid-template-columns: 2fr 1fr 1fr; }
+}
+
+/* Contacts and cards breathe a little more */
+@media (min-width: 1700px) { .cards { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--space-4); } }
