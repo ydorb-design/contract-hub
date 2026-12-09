@@ -1,5 +1,6 @@
 {% extends "base.html" %}
-{% block title %}{{ n.title }}{% endblock %}
+{% block title %}{{ n.title }}<script src="{{ url_for('static', filename='read-aloud.js') }}" defer></script>
+{% endblock %}
 {% block content %}
 <header class="page-head">
   <div>
@@ -29,7 +30,7 @@
   </div>
 </header>
 <div class="detail-grid">
-<article class="card prose">
+<article class="card prose" data-read-aloud>
   {{ n.body | markdown if n.body else '' }}
   {% if not n.body %}<p class="empty">Empty. <a href="{{ url_for('note_edit', nid=n.id) }}">Add content</a></p>{% endif %}
 </article>
@@ -38,4 +39,5 @@
 <form method="post" action="{{ url_for('note_delete', nid=n.id) }}" data-confirm="Delete “{{ n.title }}”?">
   <button class="btn btn-danger">Delete</button>
 </form>
+<script src="{{ url_for('static', filename='read-aloud.js') }}" defer></script>
 {% endblock %}
