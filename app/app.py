@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import uuid
 import zipfile
 from datetime import date, datetime, timedelta
@@ -105,6 +106,8 @@ DEFAULT_SETTINGS = {
     "inbox_ok": "",
     "podcast_token": "",
     "podcast_base_url": "",
+    "mobile_token": "",
+    "mobile_base_url": "",
 }
 
 SCHEMA = """
@@ -1680,7 +1683,9 @@ def settings_page():
                            ics_last_status=s_.get("ics_last_status", ""), ics_last_ok=s_.get("ics_last_ok") == "1",
                            starter_in_data=os.path.exists(STARTER_PATH), api_enabled=bool(API_TOKEN),
                            inbox_on=inbox.enabled(), inbox_repo=inbox.REPO, inbox_path=inbox.PATH, inbox_branch=inbox.BRANCH,
-                           inbox_token=bool(inbox.TOKEN), inbox_files=inbox_recent() if inbox.enabled() else [])
+                           inbox_token=bool(inbox.TOKEN), inbox_files=inbox_recent() if inbox.enabled() else [],
+                           mobile_on=bool(s_.get("mobile_token")), mobile_qr=mobile_qr_svg() if s_.get("mobile_token") else "",
+                           mobile_link=mobile_pair_link() if s_.get("mobile_token") else "", mobile_url=mobile_base())
 
 
 @app.route("/backup.zip")
@@ -3562,6 +3567,47 @@ def api_graph():
     for k, v in nodes.items():
         v["degree"] = degree.get(k, 0)
     return {"nodes": list(nodes.values()), "edges": [{"source": a, "target": b, "kind": k} for a, b, k in edges]}
+
+
+# ---------------------------------------------------------------- iPhone app
+
+def mobile_base():
+    s_ = settings()
+    base = (s_.get("mobile_base_url") or s_.get("podcast_base_url") or "").strip().rstrip("/")
+    return base or request.url_root.rstrip("/")
+
+
+def mobile_pair_link():
+    from urllib.parse import urlencode
+    return "contracthub://pair?" + urlencode({"url": mobile_base(), "token": settings().get("mobile_token", "")})
+
+
+def mobile_qr_svg():
+    import segno
+    qr = segno.make(mobile_pair_link(), error="m")
+    return Markup(qr.svg_inline(scale=5, border=2, dark="#111", light="#fff", omitsize=True))
+
+
+@app.route("/settings/mobile", methods=["POST"])
+@login_required
+def settings_mobile():
+    action = request.form.get("action")
+    if action in ("on", "reset"):
+        set_setting("mobile_token", new_podcast_token())
+        flash("iPhone app turned on. Scan the code with your iPhone camera." if action == "on"
+              else "New pairing code made. The old one no longer works, so pair the app again.")
+    elif action == "off":
+        set_setting("mobile_token", "")
+        flash("iPhone app turned off. It can no longer read the hub.")
+    elif action == "address":
+        set_setting("mobile_base_url", request.form.get("mobile_base_url", "").strip().rstrip("/"))
+        flash("Address saved. Scan the new code on your iPhone.")
+    db().commit()
+    return redirect(url_for("settings_page") + "#iphone")
+
+
+import mobile_api  # noqa: E402
+app.register_blueprint(mobile_api.create(sys.modules[__name__]))
 
 
 @app.route("/healthz")

@@ -1,0 +1,69 @@
+name: iOS app build
+
+# Builds the iPhone app for the simulator (no signing) and saves screenshots
+# of each tab using sample data. It doesn't touch the hub image.
+
+on:
+  push:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Xcode version
+        run: xcodebuild -version
+
+      - name: Build for simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/ContractHub.xcodeproj -scheme ContractHub \
+            -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tee build.log | grep -E "error:|warning:|BUILD" || true
+          test -d build/Build/Products/Debug-iphonesimulator/ContractHub.app
+
+      - name: Screenshots with sample data
+        run: |
+          set -e
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          ios = sorted([k for k in d if "iOS" in k], key=lambda k: [int(x) for x in k.split("iOS-")[1].split("-")])
+          for rt in reversed(ios):
+              for name in ("iPhone 16 Pro", "iPhone 16", "iPhone 15 Pro"):
+                  for dev in d[rt]:
+                      if dev["name"] == name:
+                          print(dev["udid"]); sys.exit()
+          ')
+          echo "Simulator $UDID"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 || true
+          xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/ContractHub.app
+          mkdir -p shots
+          for mode in dark light; do
+            xcrun simctl ui "$UDID" appearance $mode
+            for tab in today calendar tasks notes settings; do
+              xcrun simctl launch --terminate-running-process "$UDID" design.ydorb.contracthub -demo -tab $tab -AppleLocale en_AU -AppleLanguages "(en-AU)"
+              sleep 6
+              xcrun simctl io "$UDID" screenshot "shots/$mode-$tab.png"
+            done
+          done
+          ls -la shots
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-screenshots
+          path: |
+            shots/
+            build.log

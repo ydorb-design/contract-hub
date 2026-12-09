@@ -1,0 +1,134 @@
+import SwiftUI
+
+struct NotesView: View {
+    @Environment(AppModel.self) private var model
+    @State private var query = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                let pinned = model.notes.filter(\.pinned)
+                let rest = model.notes.filter { !$0.pinned }
+                if !pinned.isEmpty && query.isEmpty {
+                    Section("Pinned") { rows(pinned) }
+                }
+                Section(query.isEmpty ? "Recent" : "Results") { rows(query.isEmpty ? rest : model.notes) }
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(Theme.bg)
+            .overlay {
+                if model.notes.isEmpty {
+                    EmptyState(icon: "note.text", title: query.isEmpty ? "No notes yet" : "No matches",
+                               message: query.isEmpty ? "Notes you write in the hub show up here." : "Try another word, a person or a #tag.")
+                }
+            }
+            .navigationTitle("Notes")
+            .navigationDestination(for: NoteSummary.self) { NoteDetailView(summary: $0) }
+            .searchable(text: $query, prompt: "Search notes, people, #tags")
+            .task(id: query) {
+                if !query.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
+                guard !Task.isCancelled else { return }
+                await model.loadNotes(query: query)
+            }
+            .refreshable { await model.loadNotes(query: query) }
+        }
+    }
+
+    /// Daily notes are titled 2026-12-09 in the hub; show them as a readable date.
+    private func displayTitle(_ n: NoteSummary) -> String {
+        guard n.kind == "daily", let d = DayFormat.parse(n.title) else { return n.title }
+        return d.formatted(.dateTime.weekday(.wide).day().month(.wide))
+    }
+
+    private func rows(_ notes: [NoteSummary]) -> some View {
+        ForEach(notes) { n in
+            NavigationLink(value: n) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(displayTitle(n)).font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(2)
+                    HStack(spacing: 6) {
+                        Text(n.kindLabel)
+                        if let d = n.date.flatMap(DayFormat.parse) {
+                            Text("·")
+                            Text(DayFormat.relative(d))
+                        }
+                    }
+                    .font(.footnote).foregroundStyle(Theme.text3)
+                    if !n.preview.isEmpty {
+                        Text(n.preview).font(.subheadline).foregroundStyle(Theme.text2).lineLimit(2)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            .listRowBackground(Theme.surface)
+        }
+    }
+}
+
+struct NoteDetailView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let summary: NoteSummary
+    @State private var note: NoteDetail?
+    @State private var error: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(summary.kindLabel.uppercased())
+                        .font(.footnote.weight(.semibold)).tracking(0.6)
+                        .foregroundStyle(Theme.accentText)
+                    Text(summary.title)
+                        .font(.title.weight(.bold))
+                        .foregroundStyle(Theme.text)
+                        .accessibilityAddTraits(.isHeader)
+                    HStack(spacing: 8) {
+                        if let d = summary.date.flatMap(DayFormat.parse) {
+                            Text(d.formatted(.dateTime.weekday(.wide).day().month(.wide).year()))
+                        }
+                        if let a = note?.attendees, !a.isEmpty { Text("· \(a)").lineLimit(1) }
+                    }
+                    .font(.subheadline).foregroundStyle(Theme.text3)
+                }
+                Divider().overlay(Theme.border)
+                if let note {
+                    if let points = note.tldr, !points.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("TL;DR").font(.footnote.weight(.bold)).tracking(0.6).foregroundStyle(Theme.accentText)
+                            ForEach(points, id: \.self) { p in
+                                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                    Text("•").foregroundStyle(Theme.accent).accessibilityHidden(true)
+                                    Text(MarkdownView.attributed(p)).foregroundStyle(Theme.text)
+                                }
+                            }
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    MarkdownView(text: note.body)
+                } else if let error {
+                    ErrorBanner(message: error) { Task { await load() } }
+                } else {
+                    ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .frame(maxWidth: 680, alignment: .leading)
+        }
+        .background(Theme.bg)
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+    }
+
+    private func load() async {
+        do {
+            note = try await model.note(summary.id)
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
