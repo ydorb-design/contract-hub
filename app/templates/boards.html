@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Boards{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><h1>Boards</h1><p class="muted">Sticky notes you can move around. Good for sorting ideas, journeys and questions.</p></div>
+  <form method="post" action="{{ url_for('board_new') }}" class="form-inline board-new">
+    <label class="sr-only" for="board-title">Board name</label>
+    <input id="board-title" name="title" placeholder="New board name" required maxlength="120">
+    <button class="btn btn-primary">New board</button>
+  </form>
+</header>
+{% if rows %}
+<ul class="board-cards">
+  {% for b in rows %}
+  <li>
+    <a class="board-card" href="{{ url_for('board_view', bid=b.id) }}">
+      <span class="board-mini" aria-hidden="true">
+        {% for st in previews[b.id] %}<span class="mini-sticky sticky-{{ st.color }}">{{ (st.body or '') | plain_links | replace('**', '') | replace('[ ] ', '') | replace('[x] ', '') | truncate(48) }}</span>{% endfor %}
+        {% if not previews[b.id] %}<span class="mini-empty">Empty</span>{% endif %}
+      </span>
+      <span class="board-card-title">{{ b.title }}</span>
+      <span class="row-meta">{{ b.n }} stick{{ 'y' if b.n == 1 else 'ies' }} · updated {{ b.updated_at[:10] | au_date }}{% if b.note_title %} · from {{ b.note_title }}{% endif %}</span>
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<section class="card"><p class="empty">No boards yet. Make one above, or open any note and switch it to <strong>Board</strong> view, then copy it to a board.</p></section>
+{% endif %}
+{% endblock %}
