@@ -6,7 +6,7 @@
   <div>
     <p class="eyebrow">{{ today_iso | au_date(true) }}</p>
     <h1>{{ greeting }}{% if s.your_name %}, {{ s.your_name.split(' ')[0] }}{% endif %}.
-      <span class="h1-sub">{% if days_left is not none %}{{ days_left }} working day{{ '' if days_left == 1 else 's' }} left at {{ s.client_name }}.{% else %}{{ s.project_name }} at {{ s.client_name }}.{% endif %}</span></h1>
+      {% if days_left is not none %}<span class="h1-sub">{{ days_left }} working day{{ '' if days_left == 1 else 's' }} left.</span>{% endif %}</h1>
   </div>
   <div class="head-actions">
     <a class="btn btn-primary" href="{{ url_for('timesheet') }}#add">{{ icon('clock', 16) }}Log time</a>
