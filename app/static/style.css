@@ -846,6 +846,27 @@ body.is-board-dragging, body.is-board-dragging * { cursor: grabbing !important; 
 @media (max-width: 719px) { .account-facts > div { grid-template-columns: 1fr; gap: 2px; } }
 .split.split-single { grid-template-columns: minmax(0, 1fr); max-width: 860px; }
 
+/* ---------- Listen ---------- */
+.briefing { display: grid; gap: var(--space-3); }
+.briefing-head { display: flex; gap: var(--space-3); align-items: flex-start; }
+.briefing-num { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-family: var(--display); font-weight: 600; font-size: 17px; background: var(--accent-soft); color: var(--accent-text); }
+.briefing.is-listened .briefing-num { background: var(--green-soft); color: var(--green); }
+.briefing-title { font-family: var(--display); font-size: 19px; font-weight: 600; line-height: 1.3; margin: 0 0 2px; }
+.briefing-desc { margin: 0; color: var(--text-2); max-width: 68ch; }
+.briefing-audio { width: 100%; height: 48px; }
+.briefing-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); justify-content: space-between; align-items: center; }
+.speed { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.speed .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.steps-list { margin: var(--space-3) 0; padding-left: 1.2em; display: grid; gap: var(--space-1); }
+.listen-split .side-form input { font-size: 12.5px; }
+@media (max-width: 900px) { .listen-split { grid-template-columns: 1fr; } .listen-split .side-form { position: static; } }
+.podcast-card { display: grid; gap: var(--space-3); align-content: start; }
+.podcast-card > * { margin: 0; }
+.podcast-card .field { gap: 6px; }
+.podcast-card .steps-list { margin: 0; }
+.podcast-card .btn-link { font-size: 13px; }
+@media (prefers-color-scheme: dark) { .speed .btn[aria-pressed="true"] { color: #0b1f1c; } }
+
 /* Pin toggle in notes list */
 .pin-form { margin: 0; display: inline-flex; }
 .pin-btn { border: 0; cursor: pointer; font: inherit; font-size: 11px; font-weight: 600; line-height: 1.6; min-height: 24px; }

@@ -32,7 +32,8 @@
       <div class="field"><label for="s-{{ key }}">{{ label }}</label>
         <input id="s-{{ key }}" name="{{ key }}" value="{{ s[key] }}"
           {% if key in ('hourly_rate', 'rounding_minutes', 'week_target_hours', 'super_rate') %}type="number" step="any" min="0" inputmode="decimal"{% endif %}
-          {% if key in ('contract_start', 'contract_end', 'pay_period_start') %}type="date"{% endif %}{% if key == 'tracker_time' %}type="time"{% endif %}{% if key == 'tracker_url' %}type="url" placeholder="https://…sharepoint.com/…"{% endif %}>
+          {% if key in ('contract_start', 'contract_end', 'pay_period_start') %}type="date"{% endif %}{% if key == 'tracker_time' %}type="time"{% endif %}{% if key == 'tracker_url' %}type="url" placeholder="https://…sharepoint.com/…"{% endif %}{% if key == 'podcast_base_url' %}type="url" placeholder="http://192.168.1.10:7091"{% endif %}>
+        {% if key == 'podcast_base_url' %}<span class="hint">Leave blank to use the address you open the hub with. Set it if your phone reaches the hub another way, e.g. a Tailscale address. The feed itself is on the Listen page.</span>{% endif %}
         {% if key == 'tracker_time' %}<span class="hint">A reminder shows on the Overview that morning until you mark it updated.</span>{% endif %}
         {% if key == 'pay_period_start' %}<span class="hint">Any start date of a past pay period (check a payslip). Blank uses the contract start.</span>{% endif %}
         {% if key == 'super_rate' %}<span class="hint">12% is the Super Guarantee rate from 1 July 2025.</span>{% endif %}

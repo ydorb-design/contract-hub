@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Listen{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><h1>Listen</h1><p class="muted">Short audio briefings, so you can take things in on a walk instead of reading.</p></div>
+  {% if total %}<div class="head-actions"><span class="pill pill-blue">{{ listened }} of {{ total }} listened</span></div>{% endif %}
+</header>
+
+<div class="split listen-split">
+  <div class="stack">
+    {% for name, items in series %}
+    <section class="stack-sm">
+      <h2 class="group-title">{{ name }}</h2>
+      {% for b in items %}
+      <article class="card briefing {{ 'is-listened' if b.listened_at }}" id="b{{ b.id }}">
+        <div class="briefing-head">
+          <span class="briefing-num" aria-hidden="true">{{ b.sort or loop.index }}</span>
+          <div class="grow">
+            <h3 class="briefing-title">{{ b.title }}</h3>
+            <p class="row-meta">
+              {% if b.duration %}<span>{{ b.duration | mins }} min</span>{% endif %}
+              <span>{{ b.published | au_date }}</span>
+              {% if b.listened_at %}<span class="pill pill-green">Listened</span>{% endif %}
+            </p>
+          </div>
+          <form method="post" action="{{ url_for('listen_played', bid=b.id) }}">
+            <button class="check-btn {% if b.listened_at %}is-checked{% endif %}" aria-label="{{ 'Mark as not listened' if b.listened_at else 'Mark as listened' }}: {{ b.title }}"></button>
+          </form>
+        </div>
+        {% if b.description %}<p class="briefing-desc">{{ b.description }}</p>{% endif %}
+        {% if b.ready %}
+        <audio class="briefing-audio" controls preload="none" src="{{ url_for('audio_file', name=b.file) }}"
+               data-played-url="{{ url_for('listen_played', bid=b.id) }}" data-listened="{{ '1' if b.listened_at else '' }}"
+               aria-label="Play {{ b.title }}"></audio>
+        <div class="briefing-actions">
+          <div class="speed" role="group" aria-label="Playback speed">
+            {% for r in ['0.8', '1', '1.25', '1.5'] %}<button type="button" class="btn btn-sm" data-speed="{{ r }}" aria-pressed="false">{{ r }}x</button>{% endfor %}
+          </div>
+          {% if b.note_id %}<a class="btn btn-sm" href="{{ url_for('note_view', nid=b.note_id) }}">Read along</a>{% endif %}
+        </div>
+        {% else %}
+        <p class="small muted">The audio hasn't arrived yet. It comes down with the next inbox check.</p>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </section>
+    {% else %}
+    <p class="card empty">No briefings yet. They arrive through the inbox: a <code>briefings</code> list in a notes file, with the MP3s in the inbox repo's <code>audio</code> folder.</p>
+    {% endfor %}
+  </div>
+
+  <aside class="card side-form stack podcast-card" aria-labelledby="podcast-h">
+    <h2 id="podcast-h" class="briefing-title">Podcast app</h2>
+    <p class="small muted">Subscribe to this private feed in a podcast app and new briefings turn up on your phone by themselves.</p>
+    <div class="field">
+      <label for="feed-url">Feed address</label>
+      <input id="feed-url" readonly value="{{ feed_url }}" spellcheck="false" onfocus="this.select()">
+    </div>
+    <div class="head-actions"><button type="button" class="btn btn-primary btn-sm" data-copy="{{ feed_url }}">Copy address</button></div>
+    <ol class="small steps-list">
+      <li>Copy the address and send it to your phone.</li>
+      <li>In your podcast app, choose add or follow a show by URL, then paste it.</li>
+      <li>Your phone needs to reach the hub at that address. If it only works at home, the app updates when you're on home wifi.</li>
+    </ol>
+    <p class="small muted">Anyone with this address can listen, so don't share it. The feed is hidden from podcast directories.</p>
+    <form method="post" action="{{ url_for('podcast_reset') }}"><button class="btn-link small">Make a new address</button></form>
+  </aside>
+</div>
+{% endblock %}
