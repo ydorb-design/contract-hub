@@ -596,7 +596,7 @@ def dashboard():
     ps, pe = pay_period(t)
     period_hours = hours_between(ps, pe)
     last_slip = q("SELECT * FROM payslips ORDER BY pay_date DESC, id DESC LIMIT 1").fetchone()
-    tasks = q("SELECT * FROM tasks WHERE status != 'done' ORDER BY "
+    tasks = q("SELECT * FROM tasks WHERE status NOT IN ('done', 'backlog') ORDER BY "
               "CASE status WHEN 'doing' THEN 0 ELSE 1 END, "
               "CASE WHEN due_date IS NULL OR due_date='' THEN 1 ELSE 0 END, due_date, "
               "CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END LIMIT 8").fetchall()
@@ -622,8 +622,8 @@ def dashboard():
                  (now().strftime("%Y-%m-%dT%H:%M"),)).fetchall()
     hr = now().hour
     greeting = "Good morning" if hr < 12 else ("Good afternoon" if hr < 17 else "Good evening")
-    open_count = q("SELECT COUNT(*) FROM tasks WHERE status != 'done'").fetchone()[0]
-    overdue_count = q("SELECT COUNT(*) FROM tasks WHERE status != 'done' AND due_date IS NOT NULL AND due_date != '' AND due_date < ?",
+    open_count = q("SELECT COUNT(*) FROM tasks WHERE status NOT IN ('done', 'backlog')").fetchone()[0]
+    overdue_count = q("SELECT COUNT(*) FROM tasks WHERE status NOT IN ('done', 'backlog') AND due_date IS NOT NULL AND due_date != '' AND due_date < ?",
                       (t.isoformat(),)).fetchone()[0]
     return render_template("dashboard.html", greeting=greeting, open_count=open_count, overdue_count=overdue_count, inbox_note=inbox_notice(), tracker=tracker_reminder(), contract_end=end_of_contract_status(), meetings=meetings, calendar_on=bool(settings().get("ics_url")), week_hours=week_hours, month_hours=month_hours,
                            ps=ps, pe=pe, period_hours=period_hours, period_gross=pay_split(period_hours)[0],
@@ -1259,7 +1259,7 @@ def tasks():
     rows = db().execute("SELECT * FROM tasks ORDER BY "
                         "CASE WHEN due_date IS NULL OR due_date='' THEN 1 ELSE 0 END, due_date, "
                         "CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, id").fetchall()
-    cols = {"todo": [], "doing": [], "done": []}
+    cols = {"backlog": [], "todo": [], "doing": [], "done": []}
     for r in rows:
         cols.setdefault(r["status"], []).append(r)
     cols["done"] = sorted(cols["done"], key=lambda r: r["completed_at"] or "", reverse=True)
@@ -1271,9 +1271,11 @@ def tasks():
     show_form = bool(edit) or request.args.get("new") == "1"
     return render_template("tasks.html", cols=cols, edit=edit, show_done=show_done, show_form=show_form, today=today().isoformat(), repeats=REPEATS,
                            mentions=mentions, step_counts=step_counts(), steps=task_steps(edit["id"]) if edit else [],
-                           focus_id=settings().get("focus_task_id", ""))
+                           focus_id=settings().get("focus_task_id", ""), lanes=TASK_LANES)
 
 
+TASK_STATUSES = ("backlog", "todo", "doing", "done")
+TASK_LANES = [("backlog", "Backlog"), ("todo", "To do"), ("doing", "In progress"), ("done", "Done")]
 REPEATS = {"": "Doesn't repeat", "daily": "Every weekday", "weekly": "Every week", "fortnightly": "Every 2 weeks",
            "monthly": "Every month"}
 
@@ -1328,17 +1330,22 @@ def task_save():
     data = {"title": title, "priority": f.get("priority", "normal"), "due": due.isoformat() if due else "",
             "notes": f.get("notes", "").strip(), "repeat": repeat, "until": until.isoformat() if until else ""}
     tid = f.get("id", type=int)
+    status = f.get("status") if f.get("status") in TASK_STATUSES else None
     if tid:
-        prev = db().execute("SELECT title FROM tasks WHERE id=?", (tid,)).fetchone()
+        prev = db().execute("SELECT title, status FROM tasks WHERE id=?", (tid,)).fetchone()
+        if prev and status and status != prev["status"]:
+            db().execute("UPDATE tasks SET status=?, completed_at=? WHERE id=?",
+                         (status, now().isoformat() if status == "done" else None, tid))
         if prev:
             rename_links(prev["title"], title)
         db().execute("UPDATE tasks SET title=:title, priority=:priority, due_date=:due, notes=:notes, repeat=:repeat, "
                      "repeat_until=:until WHERE id=:id", {**data, "id": tid})
     else:
         db().execute("INSERT INTO tasks(title, status, priority, due_date, notes, repeat, repeat_until, created_at) "
-                     "VALUES (:title,'todo',:priority,:due,:notes,:repeat,:until,:t)", {**data, "t": now().isoformat()})
+                     "VALUES (:title,:status,:priority,:due,:notes,:repeat,:until,:t)",
+                     {**data, "status": status if status in ("backlog", "todo", "doing") else "todo", "t": now().isoformat()})
     db().commit()
-    return redirect(url_for("tasks"))
+    return redirect(url_for("tasks") + ("#lane-backlog" if status == "backlog" else ""))
 
 
 @app.route("/tasks/<int:tid>/status", methods=["POST"])
@@ -1359,12 +1366,12 @@ def task_status(tid):
                 return {"ok": True, "status": "todo", "rolled": True, "due_date": nxt.isoformat()}
             return redirect(request.referrer or url_for("tasks"))
         db().execute("UPDATE tasks SET last_done=? WHERE id=?", (stamp, tid))
-    if status in ("todo", "doing", "done"):
+    if status in TASK_STATUSES:
         db().execute("UPDATE tasks SET status=?, completed_at=? WHERE id=?",
                      (status, now().isoformat() if status == "done" else None, tid))
         db().commit()
     if request.headers.get("X-Requested-With") == "fetch":
-        if not t or status not in ("todo", "doing", "done"):
+        if not t or status not in TASK_STATUSES:
             return {"ok": False}, 400
         return {"ok": True, "status": status, "rolled": False}
     return redirect(request.referrer or url_for("tasks"))
@@ -2126,8 +2133,8 @@ def day_view(day=None):
                  "WHERE substr(e.start,1,10)=? ORDER BY e.all_day DESC, e.start", (iso,)).fetchall()
     notes_ = q("SELECT * FROM notes WHERE note_date=? AND kind != 'daily' ORDER BY CASE kind WHEN 'meeting' THEN 0 ELSE 1 END, id",
                (iso,)).fetchall()
-    due = q("SELECT * FROM tasks WHERE status != 'done' AND due_date=? ORDER BY priority='high' DESC, id", (iso,)).fetchall()
-    overdue = q("SELECT * FROM tasks WHERE status != 'done' AND due_date != '' AND due_date < ? ORDER BY due_date",
+    due = q("SELECT * FROM tasks WHERE status NOT IN ('done', 'backlog') AND due_date=? ORDER BY priority='high' DESC, id", (iso,)).fetchall()
+    overdue = q("SELECT * FROM tasks WHERE status NOT IN ('done', 'backlog') AND due_date != '' AND due_date < ? ORDER BY due_date",
                 (iso,)).fetchall() if d == today() else []
     doing = q("SELECT * FROM tasks WHERE status='doing' AND (due_date IS NULL OR due_date='' OR due_date > ?) ORDER BY id",
               (iso,)).fetchall() if d == today() else []
@@ -2136,7 +2143,7 @@ def day_view(day=None):
     daily = daily_note(d)
     pinned_msgs = q("SELECT * FROM messages WHERE pinned=1 ORDER BY COALESCE(NULLIF(received,''), substr(created_at,1,10)) DESC, id DESC").fetchall()
     captures = q("SELECT * FROM captures WHERE done_at IS NULL ORDER BY id DESC").fetchall()
-    open_tasks = q("SELECT id, title FROM tasks WHERE status != 'done' ORDER BY title").fetchall() if d == today() else []
+    open_tasks = q("SELECT id, title FROM tasks WHERE status NOT IN ('done', 'backlog') ORDER BY title").fetchall() if d == today() else []
     return render_template("day.html", pinned_msgs=pinned_msgs, captures=captures, thing=next_thing() if d == today() else None,
                            skipped=len(skipped_today()), open_tasks=open_tasks, d=d, iso=iso, meetings=meetings, day_notes=notes_, due=due, overdue=overdue,
                            doing=doing, completed=completed, entries=entries, daily=daily,
@@ -2227,12 +2234,12 @@ def next_thing():
     q = db().execute
     t = None
     if s_.get("focus_task_id", "").isdigit():
-        t = q("SELECT * FROM tasks WHERE id=? AND status != 'done'", (int(s_["focus_task_id"]),)).fetchone()
+        t = q("SELECT * FROM tasks WHERE id=? AND status NOT IN ('done', 'backlog')", (int(s_["focus_task_id"]),)).fetchone()
     picked = t is not None
     if not t:
         skip = skipped_today()
         iso = today().isoformat()
-        for r in q("SELECT * FROM tasks WHERE status != 'done' ORDER BY "
+        for r in q("SELECT * FROM tasks WHERE status NOT IN ('done', 'backlog') ORDER BY "
                    "CASE WHEN due_date != '' AND due_date <= ? THEN 0 WHEN status='doing' THEN 1 "
                    "WHEN priority='high' THEN 2 ELSE 3 END, "
                    "CASE WHEN title LIKE 'Q: %' THEN 1 ELSE 0 END, "

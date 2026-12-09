@@ -55,7 +55,7 @@ def create(hub):
     def task_json(t, counts=None):
         due = t["due_date"] or None
         done_steps, total_steps = (counts if counts is not None else hub.step_counts()).get(t["id"], (0, 0))
-        overdue = bool(due and t["status"] != "done" and due < hub.today().isoformat())
+        overdue = bool(due and t["status"] not in ("done", "backlog") and due < hub.today().isoformat())
         return {
             "id": t["id"], "title": t["title"], "status": t["status"], "priority": t["priority"] or "normal",
             "due_date": due, "overdue": overdue, "notes": t["notes"] or "",
@@ -122,7 +122,7 @@ def create(hub):
                      "ORDER BY start", (n.strftime("%Y-%m-%dT%H:%M"), t.isoformat())).fetchall()
         nxt = q("SELECT * FROM events WHERE cancelled=0 AND all_day=0 AND end >= ? ORDER BY start LIMIT 1",
                 (n.strftime("%Y-%m-%dT%H:%M"),)).fetchone()
-        due = q("SELECT * FROM tasks WHERE status != 'done' AND due_date != '' AND due_date IS NOT NULL AND due_date <= ? "
+        due = q("SELECT * FROM tasks WHERE status NOT IN ('done', 'backlog') AND due_date != '' AND due_date IS NOT NULL AND due_date <= ? "
                 "ORDER BY due_date, CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END",
                 (t.isoformat(),)).fetchall()
         doing = q("SELECT * FROM tasks WHERE status='doing' ORDER BY due_date").fetchall()
@@ -168,7 +168,7 @@ def create(hub):
         sql = "SELECT * FROM tasks"
         if request.args.get("include_done") != "1":
             sql += " WHERE status != 'done'"
-        sql += (" ORDER BY CASE status WHEN 'doing' THEN 0 WHEN 'todo' THEN 1 ELSE 2 END, "
+        sql += (" ORDER BY CASE status WHEN 'doing' THEN 0 WHEN 'todo' THEN 1 WHEN 'backlog' THEN 2 ELSE 3 END, "
                 "CASE WHEN due_date IS NULL OR due_date='' THEN 1 ELSE 0 END, due_date, "
                 "CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, id")
         counts = hub.step_counts()
@@ -227,7 +227,7 @@ def create(hub):
                             "link": f"event/{e['id']}"})
 
         if "tasks" in kinds:
-            for r in q("SELECT * FROM tasks WHERE status != 'done' AND due_date != '' AND due_date IS NOT NULL "
+            for r in q("SELECT * FROM tasks WHERE status NOT IN ('done', 'backlog') AND due_date != '' AND due_date IS NOT NULL "
                        "AND due_date >= ? AND due_date <= ?", (t.isoformat(), horizon.date().isoformat())).fetchall():
                 d = hub.parse_date(r["due_date"])
                 out.append({"id": f"task-{r['id']}-{r['due_date']}", "kind": "task", "fire_at": at(d, task_hour),
@@ -287,8 +287,8 @@ def create(hub):
         due = hub.parse_date(b.get("due_date"))
         priority = b.get("priority") if b.get("priority") in ("low", "normal", "high") else "normal"
         cur = hub.db().execute("INSERT INTO tasks(title, status, priority, due_date, notes, repeat, repeat_until, created_at) "
-                               "VALUES (?,'todo',?,?,?,'','',?)",
-                               (title, priority, due.isoformat() if due else "", (b.get("notes") or "").strip(),
+                               "VALUES (?,?,?,?,?,'','',?)",
+                               (title, "backlog" if b.get("status") == "backlog" else "todo", priority, due.isoformat() if due else "", (b.get("notes") or "").strip(),
                                 hub.now().isoformat()))
         hub.db().commit()
         row = hub.db().execute("SELECT * FROM tasks WHERE id=?", (cur.lastrowid,)).fetchone()
@@ -297,8 +297,8 @@ def create(hub):
     @bp.post("/tasks/<int:tid>/status")
     def task_status(tid):
         status = body().get("status")
-        if status not in ("todo", "doing", "done"):
-            return {"error": "Status must be todo, doing or done."}, 400
+        if status not in hub.TASK_STATUSES:
+            return {"error": "Status must be backlog, todo, doing or done."}, 400
         conn = hub.db()
         t = conn.execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone()
         if not t:

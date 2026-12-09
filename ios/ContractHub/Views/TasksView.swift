@@ -8,12 +8,13 @@ struct TasksView: View {
         let today = DayFormat.string(.now)
         let open = model.tasks.filter { !$0.isDone }
         let doing = open.filter { $0.status == "doing" }
-        let rest = open.filter { $0.status != "doing" }
+        let rest = open.filter { $0.status != "doing" && $0.status != "backlog" }
+        let backlog = open.filter { $0.status == "backlog" }
         let overdue = rest.filter { $0.overdue }
         let dueToday = rest.filter { !$0.overdue && $0.dueDate == today }
         let upcoming = rest.filter { ($0.dueDate ?? "") > today }
         let someday = rest.filter { ($0.dueDate ?? "").isEmpty }
-        return [("In progress", doing), ("Overdue", overdue), ("Today", dueToday), ("Coming up", upcoming), ("No date", someday)]
+        return [("In progress", doing), ("Overdue", overdue), ("Today", dueToday), ("Coming up", upcoming), ("No date", someday), ("Backlog", backlog)]
             .filter { !$0.1.isEmpty }
     }
 
@@ -40,9 +41,14 @@ struct TasksView: View {
                                         if task.status == "doing" {
                                             Button { Task { await model.setStatus(task, "todo") } } label: { Label("To do", systemImage: "circle") }
                                                 .tint(.gray)
+                                        } else if task.status == "backlog" {
+                                            Button { Task { await model.setStatus(task, "todo") } } label: { Label("Plan it", systemImage: "arrow.up.circle") }
+                                                .tint(.blue)
                                         } else {
                                             Button { Task { await model.setStatus(task, "doing") } } label: { Label("Start", systemImage: "circle.lefthalf.filled") }
                                                 .tint(.purple)
+                                            Button { Task { await model.setStatus(task, "backlog") } } label: { Label("Later", systemImage: "tray") }
+                                                .tint(.gray)
                                         }
                                     }
                             }
