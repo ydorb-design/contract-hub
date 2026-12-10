@@ -108,13 +108,11 @@ struct NoteDetailView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .foregroundStyle(Theme.text)
                         .accessibilityAddTraits(.isHeader)
-                    HStack(spacing: 8) {
-                        if let d = summary.date.flatMap(DayFormat.parse) {
-                            Text(d.formatted(.dateTime.weekday(.wide).day().month(.wide).year()))
-                        }
-                        if let a = note?.attendees, !a.isEmpty { Text("· \(a)").lineLimit(1) }
+                    if !detailLine.isEmpty {
+                        Text(detailLine)
+                            .font(.subheadline).foregroundStyle(Theme.text3)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .font(.subheadline).foregroundStyle(Theme.text3)
                 }
                 Divider().overlay(Theme.border)
                 if let note {
@@ -147,6 +145,14 @@ struct NoteDetailView: View {
         .background(Theme.bg)
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
+    }
+
+    /// "Monday 7 December 2026 · Sam, Alex", wrapping as one sentence at large text sizes.
+    private var detailLine: String {
+        var parts: [String] = []
+        if let d = summary.date.flatMap(DayFormat.parse) { parts.append(d.formatted(.dateTime.weekday(.wide).day().month(.wide).year())) }
+        if let a = note?.attendees, !a.isEmpty { parts.append(a) }
+        return parts.joined(separator: " · ")
     }
 
     private func load() async {
