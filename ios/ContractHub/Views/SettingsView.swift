@@ -26,6 +26,7 @@ struct SettingsView: View {
                 } footer: {
                     Text("Away from home, the phone reaches the hub through Tailscale. Keep the Tailscale app connected.")
                 }
+                .listRowBackground(Theme.surface)
 
                 Section {
                     if model.notificationsAllowed == false {
@@ -64,8 +65,11 @@ struct SettingsView: View {
                 } header: {
                     Text("Reminders")
                 } footer: {
-                    Text("\(model.scheduledCount) reminders are set for the next 7 days. The app refreshes them whenever you open it, and in the background when iOS allows, so a meeting added in the last few hours might be missed until you open the app.")
+                    Text(model.notificationsAllowed == false
+                         ? "Notifications are off for Contract Hub, so no reminders will show. Turn them on above."
+                         : "\(model.scheduledCount) reminders are set for the next 7 days. The app refreshes them whenever you open it, and in the background when iOS allows, so a meeting added in the last few hours might be missed until you open the app.")
                 }
+                .listRowBackground(Theme.surface)
 
                 Section {
                     if let expiry = InstallInfo.expiry {
@@ -80,17 +84,16 @@ struct SettingsView: View {
                 } footer: {
                     Text("With a free Apple ID, apps installed from Xcode stop opening after 7 days. You'll get a reminder the day before. To renew, plug in your iPhone and press Run in Xcode. Your settings stay.")
                 }
+                .listRowBackground(Theme.surface)
 
                 Section {
                     if model.demo {
-                        Button("Leave sample data") {
-                            UserDefaults.standard.set(false, forKey: "hub.demo")
-                            exit(0)
-                        }
+                        Button("Leave sample data") { model.leaveDemo() }
                     } else {
                         Button("Unpair this phone", role: .destructive) { confirmUnpair = true }
                     }
                 }
+                .listRowBackground(Theme.surface)
             }
             .scrollContentBackground(.hidden)
             .background(Theme.bg)
@@ -116,7 +119,7 @@ struct PairingView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Theme.gradient)
+                    RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.gradient)
                     Image(systemName: "checklist").font(.system(size: 34, weight: .semibold)).foregroundStyle(Theme.onAccent)
                 }
                 .frame(width: 76, height: 76)
@@ -136,12 +139,13 @@ struct PairingView: View {
                     Step(n: 2, text: "Turn it on to show a pairing code.")
                     Step(n: 3, text: "Point your iPhone camera at the code and tap the banner.")
                 }
-                .padding(16)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                .padding(Theme.cardPadding)
+                .background(Theme.surface, in: .card)
 
-                if let error {
+                if let error = error ?? model.pairingError {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .font(.subheadline).foregroundStyle(Theme.red)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 DisclosureGroup(isExpanded: $manual) {
@@ -149,10 +153,10 @@ struct PairingView: View {
                         TextField("Hub address, e.g. http://100.64.0.5:7091", text: $address)
                             .textContentType(.URL).keyboardType(.URL)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
-                            .padding(14).background(Theme.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .modifier(FieldStyle())
                         SecureField("Pairing key", text: $key)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
-                            .padding(14).background(Theme.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .modifier(FieldStyle())
                         Button {
                             busy = true
                             Task {
@@ -171,14 +175,13 @@ struct PairingView: View {
                 }
                 .tint(Theme.text2)
 
-                Button("Look around with sample data") {
-                    UserDefaults.standard.set(true, forKey: "hub.demo")
-                    exit(0)
+                VStack(alignment: .leading, spacing: 8) {
+                    Button("Look around with sample data") { model.enterDemo() }
+                        .buttonStyle(SecondaryButtonStyle())
+                    Text("Made-up meetings and tasks, so you can try the app before pairing. Leave it from Settings.")
+                        .font(.footnote).foregroundStyle(Theme.text3)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(SecondaryButtonStyle())
-
-                Text("Sample data closes the app. Open it again to look around. Leave sample data from Settings.")
-                    .font(.footnote).foregroundStyle(Theme.text3)
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 40)
@@ -187,17 +190,27 @@ struct PairingView: View {
     }
 }
 
+private struct FieldStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 14).frame(minHeight: 48)
+            .background(Theme.surface, in: .control)
+            .overlay(RoundedRectangle.control.strokeBorder(Theme.border, lineWidth: 1))
+    }
+}
+
 private struct Step: View {
     let n: Int
     let text: String
+    @ScaledMetric(relativeTo: .subheadline) private var size: CGFloat = 26
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text("\(n)")
                 .font(.subheadline.weight(.bold)).monospacedDigit()
                 .foregroundStyle(Theme.onAccent)
-                .frame(width: 26, height: 26)
-                .background(Theme.accent, in: Circle())
+                .frame(width: size, height: size)
+                .background(Theme.gradient, in: Circle())
                 .accessibilityHidden(true)
             Text(text).font(.body).foregroundStyle(Theme.text)
                 .fixedSize(horizontal: false, vertical: true)

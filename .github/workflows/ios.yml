@@ -1,7 +1,8 @@
 name: iOS app build
 
 # Builds the iPhone app for the simulator (no signing) and saves screenshots
-# of each tab using sample data. It doesn't touch the hub image.
+# with sample data on the smallest and largest iPhones, light and dark, and at
+# large accessibility text sizes. It doesn't touch the hub image.
 
 on:
   push:
@@ -16,7 +17,7 @@ permissions:
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -34,31 +35,56 @@ jobs:
       - name: Screenshots with sample data
         run: |
           set -e
-          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          APP=build/Build/Products/Debug-iphonesimulator/ContractHub.app
+          BUNDLE=design.ydorb.contracthub
+          LOC='-AppleLocale en_AU -AppleLanguages (en-AU)'
+          pick() {
+            xcrun simctl list devices available -j | python3 -c '
           import json, sys
+          want = sys.argv[1:]
           d = json.load(sys.stdin)["devices"]
           ios = sorted([k for k in d if "iOS" in k], key=lambda k: [int(x) for x in k.split("iOS-")[1].split("-")])
-          for rt in reversed(ios):
-              for name in ("iPhone 16 Pro", "iPhone 16", "iPhone 15 Pro"):
+          for name in want:
+              for rt in reversed(ios):
                   for dev in d[rt]:
                       if dev["name"] == name:
                           print(dev["udid"]); sys.exit()
-          ')
-          echo "Simulator $UDID"
-          xcrun simctl boot "$UDID"
-          xcrun simctl bootstatus "$UDID" -b
-          xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 || true
-          xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/ContractHub.app
-          mkdir -p shots
-          for mode in dark light; do
-            xcrun simctl ui "$UDID" appearance $mode
-            for tab in today calendar tasks notes settings; do
-              xcrun simctl launch --terminate-running-process "$UDID" design.ydorb.contracthub -demo -tab $tab -AppleLocale en_AU -AppleLanguages "(en-AU)"
-              sleep 6
-              xcrun simctl io "$UDID" screenshot "shots/$mode-$tab.png"
-            done
-          done
-          ls -la shots
+          ' "$@"
+          }
+          shoot() { # udid prefix name args...
+            local udid=$1 out=$2; shift 2
+            xcrun simctl launch --terminate-running-process "$udid" $BUNDLE "$@" $LOC >/dev/null
+            sleep 6
+            xcrun simctl io "$udid" screenshot "$out.png" >/dev/null
+          }
+          run_set() { # udid label mode size
+            local udid=$1 label=$2 mode=$3 size=$4 dir="shots/$2-$3-$4"
+            mkdir -p "$dir"
+            xcrun simctl ui "$udid" appearance "$mode"
+            xcrun simctl ui "$udid" content_size "$size"
+            for tab in today calendar tasks notes settings; do shoot "$udid" "$dir/$tab" -demo -tab $tab; done
+            shoot "$udid" "$dir/note" -demo -tab notes -note 4
+            shoot "$udid" "$dir/capture" -demo -sheet capture
+            shoot "$udid" "$dir/addtask" -demo -tab tasks -sheet addtask
+            shoot "$udid" "$dir/pairing"
+          }
+          setup() {
+            xcrun simctl boot "$1" || true
+            xcrun simctl bootstatus "$1" -b >/dev/null
+            xcrun simctl status_bar "$1" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 || true
+            xcrun simctl install "$1" "$APP"
+          }
+          SMALL=$(pick "iPhone SE (3rd generation)" "iPhone 16e" "iPhone 16")
+          LARGE=$(pick "iPhone 16 Pro Max" "iPhone 16 Plus" "iPhone 16 Pro")
+          echo "small=$SMALL large=$LARGE"
+          setup "$SMALL"
+          run_set "$SMALL" small dark large
+          run_set "$SMALL" small light accessibility-large
+          xcrun simctl shutdown "$SMALL"
+          setup "$LARGE"
+          run_set "$LARGE" large light large
+          run_set "$LARGE" large dark accessibility-extra-extra-extra-large
+          find shots -name '*.png' | sort
 
       - uses: actions/upload-artifact@v4
         if: always()

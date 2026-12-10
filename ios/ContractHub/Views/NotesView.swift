@@ -2,23 +2,34 @@ import SwiftUI
 
 struct NotesView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var query = ""
+    @State private var path: [NoteSummary] = []
+    @State private var loaded = false
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
+                if let error = model.lastError {
+                    ErrorBanner(message: error) { Task { await model.loadNotes(query: query) } }
+                        .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                }
                 let pinned = model.notes.filter(\.pinned)
-                let rest = model.notes.filter { !$0.pinned }
+                let rest = query.isEmpty ? model.notes.filter { !$0.pinned } : model.notes
                 if !pinned.isEmpty && query.isEmpty {
                     Section("Pinned") { rows(pinned) }
                 }
-                Section(query.isEmpty ? "Recent" : "Results") { rows(query.isEmpty ? rest : model.notes) }
+                if !rest.isEmpty {
+                    Section(query.isEmpty ? "Recent" : "Results") { rows(rest) }
+                }
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .background(Theme.bg)
             .overlay {
-                if model.notes.isEmpty {
+                if !loaded && model.notes.isEmpty {
+                    ProgressView()
+                } else if model.notes.isEmpty && model.lastError == nil {
                     EmptyState(icon: "note.text", title: query.isEmpty ? "No notes yet" : "No matches",
                                message: query.isEmpty ? "Notes you write in the hub show up here." : "Try another word, a person or a #tag.")
                 }
@@ -30,15 +41,33 @@ struct NotesView: View {
                 if !query.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
                 guard !Task.isCancelled else { return }
                 await model.loadNotes(query: query)
+                loaded = true
             }
             .refreshable { await model.loadNotes(query: query) }
+            .onAppear(perform: openLaunchNote)
+            .onChange(of: model.notes) { _, _ in openLaunchNote() }
         }
     }
 
+    private func meta(_ n: NoteSummary) -> String {
+        var parts = [n.kindLabel]
+        if let d = n.date.flatMap(DayFormat.parse) { parts.append(DayFormat.relative(d)) }
+        return parts.joined(separator: " · ")
+    }
+
     /// Daily notes are titled 2026-12-09 in the hub; show them as a readable date.
-    private func displayTitle(_ n: NoteSummary) -> String {
-        guard n.kind == "daily", let d = DayFormat.parse(n.title) else { return n.title }
+    private func displayTitle(_ n: NoteSummary) -> String { Self.displayTitle(n.title, kind: n.kind) }
+
+    static func displayTitle(_ title: String, kind: String) -> String {
+        guard kind == "daily", let d = DayFormat.parse(title) else { return title }
         return d.formatted(.dateTime.weekday(.wide).day().month(.wide))
+    }
+
+    private func openLaunchNote() {
+        if let id = model.launchNoteID, let n = model.notes.first(where: { $0.id == id }) {
+            model.launchNoteID = nil
+            path = [n]
+        }
     }
 
     private func rows(_ notes: [NoteSummary]) -> some View {
@@ -46,19 +75,14 @@ struct NotesView: View {
             NavigationLink(value: n) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(displayTitle(n)).font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(2)
-                    HStack(spacing: 6) {
-                        Text(n.kindLabel)
-                        if let d = n.date.flatMap(DayFormat.parse) {
-                            Text("·")
-                            Text(DayFormat.relative(d))
-                        }
-                    }
-                    .font(.footnote).foregroundStyle(Theme.text3)
+                    Text(meta(n))
+                        .font(.footnote).foregroundStyle(Theme.text3)
                     if !n.preview.isEmpty {
-                        Text(n.preview).font(.subheadline).foregroundStyle(Theme.text2).lineLimit(2)
+                        Text(n.preview).font(.subheadline).foregroundStyle(Theme.text2).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                     }
                 }
                 .padding(.vertical, 4)
+                .accessibilityElement(children: .combine)
             }
             .listRowBackground(Theme.surface)
         }
@@ -79,17 +103,16 @@ struct NoteDetailView: View {
                     Text(summary.kindLabel.uppercased())
                         .font(.footnote.weight(.semibold)).tracking(0.6)
                         .foregroundStyle(Theme.accentText)
-                    Text(summary.title)
+                    Text(NotesView.displayTitle(note?.title ?? summary.title, kind: summary.kind))
                         .font(.title.weight(.bold))
+                        .fixedSize(horizontal: false, vertical: true)
                         .foregroundStyle(Theme.text)
                         .accessibilityAddTraits(.isHeader)
-                    HStack(spacing: 8) {
-                        if let d = summary.date.flatMap(DayFormat.parse) {
-                            Text(d.formatted(.dateTime.weekday(.wide).day().month(.wide).year()))
-                        }
-                        if let a = note?.attendees, !a.isEmpty { Text("· \(a)").lineLimit(1) }
+                    if !detailLine.isEmpty {
+                        Text(detailLine)
+                            .font(.subheadline).foregroundStyle(Theme.text3)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .font(.subheadline).foregroundStyle(Theme.text3)
                 }
                 Divider().overlay(Theme.border)
                 if let note {
@@ -105,7 +128,8 @@ struct NoteDetailView: View {
                         }
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(Theme.accentSoft, in: .card)
+                        .accessibilityElement(children: .combine)
                     }
                     MarkdownView(text: note.body)
                 } else if let error {
@@ -121,6 +145,14 @@ struct NoteDetailView: View {
         .background(Theme.bg)
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
+    }
+
+    /// "Monday 7 December 2026 · Sam, Alex", wrapping as one sentence at large text sizes.
+    private var detailLine: String {
+        var parts: [String] = []
+        if let d = summary.date.flatMap(DayFormat.parse) { parts.append(d.formatted(.dateTime.weekday(.wide).day().month(.wide).year())) }
+        if let a = note?.attendees, !a.isEmpty { parts.append(a) }
+        return parts.joined(separator: " · ")
     }
 
     private func load() async {

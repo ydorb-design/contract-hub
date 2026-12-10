@@ -25,7 +25,8 @@ final class AppModel {
     var address: String { didSet { UserDefaults.standard.set(address, forKey: "hub.address") } }
     private(set) var token: String
     var hubName = ""
-    let demo: Bool
+    private(set) var demo: Bool
+    var pairingError: String?
 
     // Data
     var today: TodaySummary?
@@ -35,6 +36,8 @@ final class AppModel {
 
     // State
     var tab: Tab = .today
+    var launchNoteID: Int?
+    var launchSheet: String?
     var focusTaskID: Int?
     var isLoading = false
     var lastError: String?
@@ -78,7 +81,9 @@ final class AppModel {
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
               let addr = items.first(where: { $0.name == "url" })?.value,
               let tok = items.first(where: { $0.name == "token" })?.value else { return }
-        _ = await pair(address: addr, token: tok)
+        let wasPaired = isPaired && !demo
+        pairingError = await pair(address: addr, token: tok)
+        if let err = pairingError, wasPaired { lastError = "Couldn't pair with that code. \(err)" }
     }
 
     /// Checks the address and key work, then saves them. Returns an error message if not.
@@ -86,11 +91,16 @@ final class AppModel {
         do {
             let c = try HubClient(address: addr, token: tok.trimmingCharacters(in: .whitespacesAndNewlines))
             let ping: Ping = try await c.get("/ping")
+            if demo {
+                demo = false
+                UserDefaults.standard.set(false, forKey: "hub.demo")
+            }
             address = c.baseURL.absoluteString
             token = c.token
             Keychain.save(c.token)
             hubName = ping.name
             lastError = nil
+            pairingError = nil
             tab = .today
             toast = "Paired with your hub"
             if await ReminderScheduler.authorisation() == .notDetermined {
@@ -101,6 +111,22 @@ final class AppModel {
         } catch {
             return error.localizedDescription
         }
+    }
+
+    func enterDemo() {
+        UserDefaults.standard.set(true, forKey: "hub.demo")
+        demo = true
+        DemoData.load(into: self)
+        tab = .today
+    }
+
+    func leaveDemo() {
+        UserDefaults.standard.set(false, forKey: "hub.demo")
+        demo = false
+        today = nil; events = []; tasks = []; notes = []
+        lastSynced = nil
+        tab = .today
+        Task { await refreshAll() }
     }
 
     func unpair() {
@@ -195,13 +221,13 @@ final class AppModel {
         await refreshReminders()
     }
 
-    func addTask(title: String, due: Date?, priority: String) async -> Bool {
+    func addTask(title: String, due: Date?, priority: String, status: String = "todo") async -> Bool {
         if demo { return true }
-        var body = ["title": title, "priority": priority]
+        var body = ["title": title, "priority": priority, "status": status]
         if let due { body["due_date"] = DayFormat.string(due) }
         do {
             let _: HubTask = try await client().post("/tasks", body: body)
-            toast = "Task added"
+            toast = status == "backlog" ? "Added to backlog" : "Task added"
             await refreshAll()
             return true
         } catch {

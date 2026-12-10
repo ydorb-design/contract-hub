@@ -43,6 +43,9 @@ struct TodayView: View {
                 }
             }
             .sheet(isPresented: $capturing) { CaptureSheet() }
+            .onAppear {
+                if model.launchSheet == "capture" { model.launchSheet = nil; capturing = true }
+            }
         }
     }
 
@@ -56,9 +59,11 @@ struct TodayView: View {
             Text(t.name.isEmpty ? t.greeting : "\(t.greeting), \(t.name)")
                 .font(.largeTitle.weight(.bold))
                 .foregroundStyle(Theme.text)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
         }
         .padding(.top, 8)
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
@@ -100,7 +105,7 @@ struct TodayView: View {
                 Card(padding: 4) {
                     VStack(spacing: 0) {
                         ForEach(Array(later.enumerated()), id: \.element.id) { i, e in
-                            if i > 0 { Divider().overlay(Theme.border).padding(.leading, 16) }
+                            if i > 0 { Divider().overlay(Theme.border).padding(.leading, 12) }
                             EventRow(event: e).padding(.horizontal, 12)
                         }
                     }
@@ -116,49 +121,68 @@ private struct OneThingCard: View {
     let focus: FocusBlock?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
+        VStack(alignment: .leading, spacing: 8) {
+            FlowLayout(spacing: 8) {
                 Text(one.picked ? "Your one thing" : "One thing now")
                     .font(.footnote.weight(.bold)).textCase(.uppercase).tracking(0.6)
                     .foregroundStyle(Theme.accentText)
-                Spacer()
+                    .accessibilityAddTraits(.isHeader)
                 if let focus {
                     TimelineView(.periodic(from: .now, by: 1)) { ctx in
                         let left = max(0, Int(focus.end.timeIntervalSince(ctx.date)))
-                        Pill(text: String(format: "Focus %d:%02d", left / 60, left % 60), fg: Theme.onAccent, bg: Theme.accent, icon: "timer")
+                        Pill(accent: String(format: "Focus %d:%02d", left / 60, left % 60), icon: "timer")
                             .monospacedDigit()
+                            .accessibilityLabel("Focus block, \(left / 60) minutes left")
                     }
-                    .accessibilityLabel("Focus block running")
                 }
             }
-            HStack(alignment: .top, spacing: 4) {
+            HStack(alignment: .top, spacing: 2) {
                 CheckButton(done: false, label: one.task.title) {
                     Task { await model.setStatus(one.task, "done") }
                 }
                 .padding(.leading, -10)
-                VStack(alignment: .leading, spacing: 6) {
+                .padding(.top, -6)
+                VStack(alignment: .leading, spacing: 8) {
                     Text(one.task.title)
                         .font(.title3.weight(.semibold)).foregroundStyle(Theme.text)
                         .fixedSize(horizontal: false, vertical: true)
                     if let step = one.nextStep {
-                        Label { Text("Next step: \(step)") } icon: { Image(systemName: "arrow.turn.down.right") }
-                            .font(.subheadline).foregroundStyle(Theme.text2)
-                    }
-                    HStack(spacing: 8) {
-                        if one.stepsTotal > 0 {
-                            Pill(text: "\(one.stepsDone) of \(one.stepsTotal) steps", icon: "list.bullet")
+                        Label {
+                            Text("Next step: \(step)").fixedSize(horizontal: false, vertical: true)
+                        } icon: {
+                            Image(systemName: "arrow.turn.down.right").accessibilityHidden(true)
                         }
-                        if one.overdue { Pill(text: "Overdue", fg: Theme.red, bg: Theme.redSoft) }
-                        else if let due = one.task.due { Pill(text: DayFormat.relative(due), icon: "calendar") }
+                        .font(.subheadline).foregroundStyle(Theme.text2)
+                    }
+                    let pills = pillTexts
+                    if !pills.isEmpty {
+                        FlowLayout {
+                            if one.stepsTotal > 0 {
+                                Pill(text: "\(one.stepsDone) of \(one.stepsTotal) steps", icon: "list.bullet")
+                            }
+                            if one.overdue {
+                                Pill(text: "Overdue", fg: Theme.red, bg: Theme.redSoft)
+                            } else if let due = one.task.due {
+                                Pill(text: DayFormat.relative(due), icon: "calendar")
+                            }
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(pills.joined(separator: ", "))
                     }
                 }
-                .padding(.top, 9)
             }
         }
-        .padding(16)
+        .padding(Theme.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous).strokeBorder(Theme.accent.opacity(0.55), lineWidth: 1.5))
+        .background(Theme.surface, in: .card)
+        .overlay(RoundedRectangle.card.strokeBorder(Theme.accent.opacity(0.55), lineWidth: 1.5))
+    }
+
+    private var pillTexts: [String] {
+        var out: [String] = []
+        if one.stepsTotal > 0 { out.append("\(one.stepsDone) of \(one.stepsTotal) steps done") }
+        if one.overdue { out.append("Overdue") } else if let due = one.task.due { out.append("Due \(DayFormat.relative(due))") }
+        return out
     }
 }
 
@@ -172,20 +196,24 @@ struct CaptureSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 12) {
-                TextField("What's on your mind?", text: $text, axis: .vertical)
-                    .lineLimit(4...12)
-                    .focused($focused)
-                    .padding(14)
-                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                Text("Goes to the capture box on the hub's Today page, so you can turn it into a task or note later.")
-                    .font(.footnote).foregroundStyle(Theme.text3)
-                if let error {
-                    Label(error, systemImage: "exclamationmark.triangle.fill").font(.subheadline).foregroundStyle(Theme.red)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    TextField("What's on your mind?", text: $text, axis: .vertical)
+                        .lineLimit(4...12)
+                        .focused($focused)
+                        .padding(14)
+                        .background(Theme.surface, in: .control)
+                        .overlay(RoundedRectangle.control.strokeBorder(Theme.border))
+                        .accessibilityLabel("Capture")
+                    Text("Goes to the capture box on the hub's Today page, so you can turn it into a task or note later.")
+                        .font(.footnote).foregroundStyle(Theme.text3)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let error {
+                        Label(error, systemImage: "exclamationmark.triangle.fill").font(.subheadline).foregroundStyle(Theme.red)
+                    }
                 }
-                Spacer()
+                .padding(Theme.gutter)
             }
-            .padding(16)
             .background(Theme.bg)
             .navigationTitle("Capture")
             .navigationBarTitleDisplayMode(.inline)
@@ -226,16 +254,29 @@ private struct Banner: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.body.weight(.semibold)).foregroundStyle(Theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(detail).font(.subheadline).foregroundStyle(Theme.text2)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let link, link.scheme?.hasPrefix("http") == true {
-                    Link("Open tracker", destination: link).font(.subheadline.weight(.semibold)).padding(.top, 4)
+                    Link(destination: link) {
+                        Label("Open tracker", systemImage: "arrow.up.right").labelStyle(TrailingIconLabel())
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .tint(urgent ? Theme.red : Theme.accentText)
+                    .frame(minHeight: Theme.minTap)
                 }
             }
             Spacer(minLength: 0)
         }
-        .padding(14)
-        .background(urgent ? Theme.redSoft : Theme.accentSoft, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-        .accessibilityElement(children: .combine)
+        .padding(Theme.cardPadding)
+        .background(urgent ? Theme.redSoft : Theme.accentSoft, in: .card)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+struct TrailingIconLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) { configuration.title; configuration.icon.imageScale(.small) }
     }
 }
 
@@ -244,27 +285,29 @@ private struct NextMeetingCard: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { ctx in
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline) {
                     Text(label(now: ctx.date))
                         .font(.footnote.weight(.bold))
                         .textCase(.uppercase)
                         .tracking(0.6)
-                    Spacer()
-                    if event.online { Image(systemName: "video.fill").accessibilityLabel("Online") }
+                    Spacer(minLength: 8)
+                    if event.online { Image(systemName: "video.fill") }
                 }
                 Text(event.title)
                     .font(.title2.weight(.bold))
                     .fixedSize(horizontal: false, vertical: true)
                 Text(timeRange + (event.location.isEmpty ? "" : " · \(event.location)"))
                     .font(.subheadline.weight(.medium))
-                    .opacity(0.8)
+                    .opacity(0.85)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(Theme.onAccent)
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .accessibilityElement(children: .combine)
+            .background(Theme.gradient, in: .card)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(label(now: ctx.date)). \(event.title), \(spokenRange)\(event.online ? ", online" : "")\(event.location.isEmpty ? "" : ", \(event.location)")")
         }
     }
 
@@ -272,6 +315,8 @@ private struct NextMeetingCard: View {
         guard let end = event.end else { return event.start.clock }
         return "\(event.start.clock) to \(end.clock)"
     }
+
+    private var spokenRange: String { timeRange }
 
     private func label(now: Date) -> String {
         let mins = Int(event.start.timeIntervalSince(now) / 60)
@@ -285,66 +330,80 @@ private struct NextMeetingCard: View {
     }
 }
 
+/// Timer card. Controls sit edge to edge inside it, so it uses the control inset and
+/// its inner corners are concentric with the card (20 - 8 = 12).
 private struct TimerCard: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     let timer: TimerState
     let activities: [String]
     @State private var activity = ""
     @State private var busy = false
 
     var body: some View {
-        Card {
+        Card(padding: Theme.controlInset) {
             if timer.running, let started = timer.startedAt {
-                HStack(alignment: .center) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(timer.activity.isEmpty ? "Timer running" : timer.activity)
-                            .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text2)
-                        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
+                layout {
+                    TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(timer.activity.isEmpty ? "Timer running" : timer.activity)
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text2)
+                                .lineLimit(2)
                             Text(elapsed(from: started, to: ctx.date))
                                 .font(.system(.largeTitle, design: .rounded).weight(.semibold))
                                 .monospacedDigit()
                                 .foregroundStyle(Theme.text)
-                                .contentTransition(.numericText())
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
                         }
-                        .accessibilityLabel("Running for \(Int(Date.now.timeIntervalSince(started) / 60)) minutes")
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(timer.activity.isEmpty ? "Timer" : timer.activity), running for \(spokenElapsed(from: started, to: ctx.date))")
                     }
-                    Spacer()
+                    .padding(.leading, 8).padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     Button {
                         busy = true
                         Task { await model.stopTimer(); busy = false }
                     } label: {
-                        Label("Stop", systemImage: "stop.fill").labelStyle(.titleAndIcon)
+                        Label("Stop", systemImage: "stop.fill")
                     }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .frame(width: 112)
+                    .buttonStyle(PrimaryButtonStyle(fullWidth: typeSize.isAccessibilitySize))
+                    .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
                     .accessibilityHint("Stops the timer and logs the time")
                     .disabled(busy)
                 }
             } else {
-                HStack(spacing: 12) {
+                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+                layout {
                     Menu {
                         Picker("Activity", selection: $activity) {
                             ForEach(activities, id: \.self) { Text($0).tag($0) }
                         }
                     } label: {
-                        HStack {
+                        HStack(spacing: 8) {
                             Text(activity.isEmpty ? "Choose activity" : activity)
                                 .foregroundStyle(activity.isEmpty ? Theme.text3 : Theme.text)
-                            Spacer()
-                            Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundStyle(Theme.text3)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold))
+                                .foregroundStyle(Theme.text3).accessibilityHidden(true)
                         }
                         .padding(.horizontal, 14).frame(minHeight: 48)
-                        .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(Theme.surface2, in: .control)
+                        .contentShape(.control)
                     }
-                    .accessibilityLabel("Activity, \(activity.isEmpty ? "none chosen" : activity)")
+                    .accessibilityLabel("Activity")
+                    .accessibilityValue(activity.isEmpty ? "None chosen" : activity)
                     Button {
                         busy = true
                         Task { await model.startTimer(activity: activity); busy = false }
                     } label: {
                         Label("Start", systemImage: "play.fill")
                     }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .frame(width: 112)
+                    .buttonStyle(PrimaryButtonStyle(fullWidth: typeSize.isAccessibilitySize))
+                    .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
+                    .accessibilityLabel("Start timer")
                     .disabled(busy)
                 }
                 .onAppear { if activity.isEmpty { activity = activities.first ?? "" } }
@@ -356,28 +415,34 @@ private struct TimerCard: View {
         let s = max(0, Int(now.timeIntervalSince(start)))
         return String(format: "%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
     }
+
+    private func spokenElapsed(from start: Date, to now: Date) -> String {
+        let m = max(0, Int(now.timeIntervalSince(start)) / 60)
+        let h = m / 60
+        return h > 0 ? "\(h) hours \(m % 60) minutes" : "\(m) minutes"
+    }
 }
 
 private struct WeekCard: View {
     let week: WeekSummary
     private let letters = ["M", "T", "W", "T", "F", "S", "S"]
     private let names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    @ScaledMetric(relativeTo: .body) private var barHeight: CGFloat = 64
 
     var body: some View {
         Card {
-            HStack(alignment: .firstTextBaseline) {
-                Text("This week").font(.headline).foregroundStyle(Theme.text)
-                Spacer()
-                Text(Hours.short(week.hours))
-                    .font(.system(.title2, design: .rounded).weight(.bold)).monospacedDigit()
-                    .foregroundStyle(Theme.text)
-                + Text(" / \(Hours.short(week.target)) h")
-                    .font(.subheadline).foregroundStyle(Theme.text3)
+            VStack(alignment: .leading, spacing: 12) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline) { title; Spacer(minLength: 8); total }
+                    VStack(alignment: .leading, spacing: 2) { title; total }
+                }
+                ProgressView(value: min(week.hours, week.target), total: max(week.target, 1))
+                    .tint(Theme.accent)
             }
-            ProgressView(value: min(week.hours, week.target), total: max(week.target, 1))
-                .tint(Theme.accent)
-                .accessibilityLabel("Hours this week")
-                .accessibilityValue("\(Hours.short(week.hours)) of \(Hours.short(week.target)) hours")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("This week")
+            .accessibilityValue("\(Hours.short(week.hours)) of \(Hours.short(week.target)) hours")
+
             HStack(alignment: .bottom, spacing: 8) {
                 ForEach(Array(week.days.enumerated()), id: \.offset) { i, d in
                     VStack(spacing: 6) {
@@ -389,16 +454,31 @@ private struct WeekCard: View {
                                     .frame(height: max(6, geo.size.height * min(d.hours / 10, 1)))
                             }
                         }
-                        .frame(height: 64)
+                        .frame(height: min(barHeight, 96))
                         Text(i < letters.count ? letters[i] : "")
                             .font(.caption.weight(d.isToday ? .bold : .regular))
                             .foregroundStyle(d.isToday ? Theme.text : Theme.text3)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
                     .frame(maxWidth: .infinity)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(i < names.count ? names[i] : ""), \(Hours.short(d.hours)) hours\(d.isToday ? ", today" : "")")
+                    .accessibilityLabel("\(i < names.count ? names[i] : "")\(d.isToday ? ", today" : "")")
+                    .accessibilityValue("\(Hours.short(d.hours)) hours")
                 }
             }
         }
+    }
+
+    private var title: some View {
+        Text("This week").font(.headline).foregroundStyle(Theme.text)
+    }
+
+    private var total: some View {
+        Text(Hours.short(week.hours))
+            .font(.system(.title2, design: .rounded).weight(.bold)).monospacedDigit()
+            .foregroundStyle(Theme.text)
+        + Text(" / \(Hours.short(week.target)) h")
+            .font(.subheadline).foregroundStyle(Theme.text3)
     }
 }

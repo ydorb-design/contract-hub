@@ -29,6 +29,7 @@ enum DemoData {
         HubTask(id: 3, title: "Audit error message patterns", status: "doing", priority: "normal", dueDate: day(2), overdue: false, notes: "", repeat: "", repeatLabel: "", rolled: nil),
         HubTask(id: 4, title: "Draft research questions", status: "todo", priority: "normal", dueDate: day(1), overdue: false, notes: "", repeat: "", repeatLabel: "", rolled: nil),
         HubTask(id: 5, title: "Book usability participants", status: "todo", priority: "low", dueDate: day(5), overdue: false, notes: "", repeat: "", repeatLabel: "", rolled: nil),
+        HubTask(id: 7, title: "Explore a dark mode for the form library", status: "backlog", priority: "low", dueDate: nil, overdue: false, notes: "", repeat: "", repeatLabel: "", rolled: nil),
         HubTask(id: 6, title: "Tidy component naming", status: "todo", priority: "normal", dueDate: nil, overdue: false, notes: "", repeat: "", repeatLabel: "", rolled: nil),
     ]
 

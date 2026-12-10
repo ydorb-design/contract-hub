@@ -66,7 +66,7 @@ struct MarkdownView: View {
         case .code(let s):
             Text(s).font(.system(.callout, design: .monospaced)).foregroundStyle(Theme.text)
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(Theme.surface2, in: .control)
         case .rule:
             Divider().overlay(Theme.border).padding(.vertical, 6)
         }

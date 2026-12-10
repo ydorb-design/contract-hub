@@ -13,6 +13,9 @@ struct ContractHubApp: App {
         if let i = args.firstIndex(of: "-tab"), i + 1 < args.count {
             m.tab = ["calendar": .calendar, "tasks": .tasks, "notes": .notes, "settings": .settings][args[i + 1]] ?? .today
         }
+        // Screenshot hooks used by CI: -note <id> opens a note, -sheet capture|addtask opens a sheet.
+        if let i = args.firstIndex(of: "-note"), i + 1 < args.count { m.launchNoteID = Int(args[i + 1]) }
+        if let i = args.firstIndex(of: "-sheet"), i + 1 < args.count { m.launchSheet = args[i + 1] }
         _model = State(initialValue: m)
         AppDelegate.model = m
     }
