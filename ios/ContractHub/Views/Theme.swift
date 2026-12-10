@@ -1,7 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// Ember palette from the hub's style.css, as light/dark dynamic colours.
+/// Ember palette from the hub's style.css, as light/dark dynamic colours, plus
+/// the app's shape and spacing tokens.
 enum Theme {
     private static func dynamic(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light) })
@@ -28,12 +29,23 @@ enum Theme {
     static let blue = dynamic(0x1D4ED8, 0x93C5FD)
     static let blueSoft = dynamic(0xDBEAFE, 0x172538)
 
+    /// Amber to orange. Dark text (onAccent) on it stays at 4.6:1 or better across the whole ramp.
     static let gradient = LinearGradient(
         colors: [Color(UIColor(hex: 0xFBBF24)), Color(UIColor(hex: 0xF97316)), Color(UIColor(hex: 0xEA580C))],
         startPoint: .topLeading, endPoint: .bottomTrailing)
 
-    static let radius: CGFloat = 16
+    // Shape tokens. Corners are concentric: a control inside a card uses
+    // radius = card radius - card inset, so the curves run parallel.
+    /// Cards, banners and the hero card.
+    static let radius: CGFloat = 20
+    /// Inset for cards that hold controls edge to edge (e.g. the timer).
+    static let controlInset: CGFloat = 8
+    /// Buttons and fields, everywhere. Equals radius - controlInset.
+    static let controlRadius: CGFloat = 12
+    /// Inset for cards that hold text.
+    static let cardPadding: CGFloat = 16
     static let gutter: CGFloat = 16
+    static let minTap: CGFloat = 44
 }
 
 extension UIColor {
@@ -43,17 +55,22 @@ extension UIColor {
     }
 }
 
-/// Soft borderless card, like the hub's.
+extension Shape where Self == RoundedRectangle {
+    static var card: RoundedRectangle { RoundedRectangle(cornerRadius: Theme.radius, style: .continuous) }
+    static var control: RoundedRectangle { RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous) }
+}
+
+/// Soft card with a hairline border, like the hub's.
 struct Card<Content: View>: View {
-    var padding: CGFloat = 16
+    var padding: CGFloat = Theme.cardPadding
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(padding)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+            .background(Theme.surface, in: .card)
+            .overlay(RoundedRectangle.card.strokeBorder(Theme.border, lineWidth: 1))
     }
 }
 
@@ -65,22 +82,34 @@ struct SectionHeader: View {
         HStack(alignment: .firstTextBaseline) {
             Text(title).font(.headline).foregroundStyle(Theme.text)
                 .accessibilityAddTraits(.isHeader)
-            Spacer()
-            if let trailing { Text(trailing).font(.subheadline).foregroundStyle(Theme.text3) }
+            Spacer(minLength: 8)
+            if let trailing {
+                Text(trailing).font(.subheadline).monospacedDigit().foregroundStyle(Theme.text3)
+                    .accessibilityHidden(true)
+            }
         }
     }
 }
 
-/// Small rounded label, e.g. "Online" or "High".
+/// Small rounded label, e.g. "Online" or "High". Its icon is decorative, so VoiceOver skips it.
 struct Pill: View {
     let text: String
-    var fg: Color = Theme.text2
-    var bg: Color = Theme.surface2
-    var icon: String?
+    let fg: Color
+    let bg: AnyShapeStyle
+    let icon: String?
+
+    init(text: String, fg: Color = Theme.text2, bg: Color = Theme.surface2, icon: String? = nil) {
+        self.text = text; self.fg = fg; self.bg = AnyShapeStyle(bg); self.icon = icon
+    }
+
+    /// Accent pill: dark text on the gradient, which passes contrast in light and dark.
+    init(accent text: String, icon: String? = nil) {
+        self.text = text; self.fg = Theme.onAccent; self.bg = AnyShapeStyle(Theme.gradient); self.icon = icon
+    }
 
     var body: some View {
         HStack(spacing: 4) {
-            if let icon { Image(systemName: icon).imageScale(.small) }
+            if let icon { Image(systemName: icon).imageScale(.small).accessibilityHidden(true) }
             Text(text)
         }
         .font(.caption.weight(.semibold))
@@ -92,13 +121,17 @@ struct Pill: View {
 
 /// Gradient button with dark text, matching the hub's primary button.
 struct PrimaryButtonStyle: ButtonStyle {
+    var fullWidth = true
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.body.weight(.semibold))
+            .lineLimit(1)
             .foregroundStyle(Theme.onAccent)
             .padding(.horizontal, 18).frame(minHeight: 48)
-            .frame(maxWidth: .infinity)
-            .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .frame(maxWidth: fullWidth ? .infinity : nil)
+            .background(Theme.gradient, in: .control)
+            .contentShape(.control)
             .opacity(configuration.isPressed ? 0.85 : 1)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
@@ -106,36 +139,43 @@ struct PrimaryButtonStyle: ButtonStyle {
 }
 
 struct SecondaryButtonStyle: ButtonStyle {
+    var fullWidth = true
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.body.weight(.semibold))
             .foregroundStyle(Theme.text)
             .padding(.horizontal, 18).frame(minHeight: 48)
-            .frame(maxWidth: .infinity)
-            .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .frame(maxWidth: fullWidth ? .infinity : nil)
+            .background(Theme.surface2, in: .control)
+            .contentShape(.control)
             .opacity(configuration.isPressed ? 0.8 : 1)
     }
 }
 
-/// Round tick button with a 44pt hit area.
+/// Round tick button with a 44pt hit area. The circle grows with Dynamic Type.
 struct CheckButton: View {
     let done: Bool
     let label: String
     let action: () -> Void
+    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 24
 
     var body: some View {
         Button(action: action) {
             ZStack {
-                Circle().strokeBorder(done ? Color.clear : Theme.text3, lineWidth: 1.8)
-                    .background(Circle().fill(done ? Theme.accent : Color.clear))
-                    .frame(width: 24, height: 24)
-                if done { Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(Theme.onAccent) }
+                if done {
+                    Circle().fill(Theme.gradient).frame(width: size, height: size)
+                    Image(systemName: "checkmark").font(.system(size: size * 0.5, weight: .bold))
+                        .foregroundStyle(Theme.onAccent)
+                } else {
+                    Circle().strokeBorder(Theme.text3, lineWidth: 1.8).frame(width: size, height: size)
+                }
             }
-            .frame(width: 44, height: 44)
+            .frame(minWidth: Theme.minTap, minHeight: Theme.minTap)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(done ? "Mark \(label) as not done" : "Mark \(label) as done")
+        .accessibilityLabel(done ? "Done: \(label)" : "Mark \(label) as done")
         .sensoryFeedback(.success, trigger: done)
     }
 }
@@ -161,13 +201,19 @@ struct ErrorBanner: View {
     let retry: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .center, spacing: 12) {
             Image(systemName: "wifi.exclamationmark").foregroundStyle(Theme.red).accessibilityHidden(true)
-            Text(message).font(.subheadline).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading)
-            Button("Retry", action: retry).font(.subheadline.weight(.semibold)).tint(Theme.accentText)
+            Text(message).font(.subheadline).foregroundStyle(Theme.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Retry", action: retry)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.red)
+                .frame(minWidth: Theme.minTap, minHeight: Theme.minTap)
+                .contentShape(Rectangle())
         }
-        .padding(14)
-        .background(Theme.redSoft, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 6)
+        .background(Theme.redSoft, in: .card)
     }
 }
 
@@ -181,5 +227,58 @@ struct Toast: View {
             .background(.regularMaterial, in: Capsule())
             .overlay(Capsule().strokeBorder(Theme.border))
             .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
+            .padding(.horizontal, Theme.gutter)
+    }
+}
+
+/// Lays pills and metadata out in a row, wrapping onto new lines when they don't fit
+/// (large text sizes, small phones) instead of truncating or squashing.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+    var lineSpacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        let rows = arrange(maxWidth: maxWidth, subviews: subviews)
+        let width = rows.map(\.width).max() ?? 0
+        let height = rows.reduce(0) { $0 + $1.height } + lineSpacing * CGFloat(max(rows.count - 1, 0))
+        return CGSize(width: maxWidth.isFinite ? min(width, maxWidth) : width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in arrange(maxWidth: bounds.width, subviews: subviews) {
+            var x = bounds.minX
+            for item in row.items {
+                subviews[item.index].place(at: CGPoint(x: x, y: y + (row.height - item.size.height) / 2),
+                                           proposal: ProposedViewSize(item.size))
+                x += item.size.width + spacing
+            }
+            y += row.height + lineSpacing
+        }
+    }
+
+    private struct Item { let index: Int; let size: CGSize }
+    private struct Row { var items: [Item] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
+
+    private func arrange(maxWidth: CGFloat, subviews: Subviews) -> [Row] {
+        var rows: [Row] = []
+        var row = Row()
+        for i in subviews.indices {
+            var size = subviews[i].sizeThatFits(.unspecified)
+            if size.width > maxWidth {
+                size = subviews[i].sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+                size.width = min(size.width, maxWidth)
+            }
+            if !row.items.isEmpty && row.width + spacing + size.width > maxWidth {
+                rows.append(row)
+                row = Row()
+            }
+            row.width += (row.items.isEmpty ? 0 : spacing) + size.width
+            row.height = max(row.height, size.height)
+            row.items.append(Item(index: i, size: size))
+        }
+        if !row.items.isEmpty { rows.append(row) }
+        return rows
     }
 }

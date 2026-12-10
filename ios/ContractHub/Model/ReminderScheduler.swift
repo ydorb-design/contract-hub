@@ -108,7 +108,8 @@ enum ReminderScheduler {
         guard let fire = Calendar.current.date(from: comps), fire > .now else { return }
         let content = UNMutableNotificationContent()
         content.title = "Contract Hub needs a refresh"
-        content.body = "The app stops opening \(DayFormat.relative(expiry).lowercased()) at \(expiry.clock). Plug in your iPhone and press Run in Xcode to renew it for another week."
+        // Fires the day before, so "tomorrow" is always right when it shows.
+        content.body = "The app stops opening tomorrow at \(expiry.clock). Plug in your iPhone and press Run in Xcode to renew it for another week."
         content.sound = .default
         center.add(UNNotificationRequest(identifier: expiryID, content: content,
                                          trigger: UNCalendarNotificationTrigger(dateMatching: Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fire), repeats: false)))

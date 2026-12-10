@@ -18,13 +18,23 @@ struct CalendarView: View {
                 ForEach(days, id: \.0) { day, events in
                     Section {
                         ForEach(events) { e in
-                            EventRow(event: e).listRowBackground(Theme.surface)
+                            if let noteID = e.noteId {
+                                NavigationLink(value: NoteSummary(id: noteID, title: e.title, kind: "meeting", kindLabel: "Meeting notes",
+                                                                  date: DayFormat.string(e.start), pinned: false, tags: "", preview: "")) {
+                                    EventRow(event: e)
+                                }
+                                .accessibilityHint("Opens the meeting notes")
+                                .listRowBackground(Theme.surface)
+                            } else {
+                                EventRow(event: e).listRowBackground(Theme.surface)
+                            }
                         }
                     } header: {
                         Text(header(for: day))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Calendar.current.isDateInToday(day) ? Theme.accentText : Theme.text2)
                             .textCase(nil)
+                            .accessibilityAddTraits(.isHeader)
                     }
                 }
             }
@@ -38,6 +48,7 @@ struct CalendarView: View {
             }
             .refreshable { await model.refreshAll() }
             .navigationTitle("Calendar")
+            .navigationDestination(for: NoteSummary.self) { NoteDetailView(summary: $0) }
         }
     }
 
