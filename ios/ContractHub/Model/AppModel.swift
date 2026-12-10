@@ -35,6 +35,8 @@ final class AppModel {
 
     // State
     var tab: Tab = .today
+    var launchNoteID: Int?
+    var launchSheet: String?
     var focusTaskID: Int?
     var isLoading = false
     var lastError: String?

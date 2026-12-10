@@ -3,9 +3,10 @@ import SwiftUI
 struct NotesView: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
+    @State private var path: [NoteSummary] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 let pinned = model.notes.filter(\.pinned)
                 let rest = model.notes.filter { !$0.pinned }
@@ -32,6 +33,8 @@ struct NotesView: View {
                 await model.loadNotes(query: query)
             }
             .refreshable { await model.loadNotes(query: query) }
+            .onAppear(perform: openLaunchNote)
+            .onChange(of: model.notes) { _, _ in openLaunchNote() }
         }
     }
 
@@ -39,6 +42,13 @@ struct NotesView: View {
     private func displayTitle(_ n: NoteSummary) -> String {
         guard n.kind == "daily", let d = DayFormat.parse(n.title) else { return n.title }
         return d.formatted(.dateTime.weekday(.wide).day().month(.wide))
+    }
+
+    private func openLaunchNote() {
+        if let id = model.launchNoteID, let n = model.notes.first(where: { $0.id == id }) {
+            model.launchNoteID = nil
+            path = [n]
+        }
     }
 
     private func rows(_ notes: [NoteSummary]) -> some View {

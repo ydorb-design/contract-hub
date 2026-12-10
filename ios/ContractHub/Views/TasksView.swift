@@ -87,6 +87,9 @@ struct TasksView: View {
                 }
             }
             .sheet(isPresented: $adding) { AddTaskSheet() }
+            .onAppear {
+                if model.launchSheet == "addtask" { model.launchSheet = nil; adding = true }
+            }
         }
     }
 }

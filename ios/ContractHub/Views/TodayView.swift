@@ -43,6 +43,9 @@ struct TodayView: View {
                 }
             }
             .sheet(isPresented: $capturing) { CaptureSheet() }
+            .onAppear {
+                if model.launchSheet == "capture" { model.launchSheet = nil; capturing = true }
+            }
         }
     }
 
