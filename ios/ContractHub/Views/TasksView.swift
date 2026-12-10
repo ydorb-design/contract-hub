@@ -130,7 +130,14 @@ struct AddTaskSheet: View {
                     .onChange(of: list) { _, new in withAnimation { hasDue = new == "todo" } }
                     Toggle("Due date", isOn: $hasDue.animation())
                     if hasDue {
-                        DatePicker("Due", selection: $due, displayedComponents: .date)
+                        if typeSize.isAccessibilitySize {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Due")
+                                DatePicker("Due", selection: $due, displayedComponents: .date).labelsHidden()
+                            }
+                        } else {
+                            DatePicker("Due", selection: $due, displayedComponents: .date)
+                        }
                     }
                 } footer: {
                     if list == "backlog" {

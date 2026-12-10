@@ -158,7 +158,9 @@ struct CheckButton: View {
     let done: Bool
     let label: String
     let action: () -> Void
-    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 24
+    @ScaledMetric(relativeTo: .body) private var scaled: CGFloat = 24
+    /// Grows with text, but capped so it never crowds the title at accessibility sizes.
+    private var size: CGFloat { min(scaled, 32) }
 
     var body: some View {
         Button(action: action) {

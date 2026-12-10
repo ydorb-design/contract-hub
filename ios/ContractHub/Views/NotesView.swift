@@ -50,7 +50,7 @@ struct NotesView: View {
     }
 
     private func meta(_ n: NoteSummary) -> String {
-        var parts = [n.pinned ? "Pinned \(n.kindLabel.lowercased())" : n.kindLabel]
+        var parts = [n.kindLabel]
         if let d = n.date.flatMap(DayFormat.parse) { parts.append(DayFormat.relative(d)) }
         return parts.joined(separator: " · ")
     }
