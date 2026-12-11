@@ -1259,9 +1259,12 @@ def tasks():
     rows = db().execute("SELECT * FROM tasks ORDER BY "
                         "CASE WHEN due_date IS NULL OR due_date='' THEN 1 ELSE 0 END, due_date, "
                         "CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, id").fetchall()
-    cols = {"backlog": [], "todo": [], "doing": [], "done": []}
+    cols = {"backlog": [], "todo": [], "doing": [], "done": [], "recurring": []}
     for r in rows:
-        cols.setdefault(r["status"], []).append(r)
+        # Repeating tasks that are live (to do or in progress) sit in their own Recurring column.
+        # A paused one stays in the Backlog; one past its end date lands in Done.
+        key = "recurring" if r["repeat"] and r["status"] in ("todo", "doing") else r["status"]
+        cols.setdefault(key, []).append(r)
     cols["done"] = sorted(cols["done"], key=lambda r: r["completed_at"] or "", reverse=True)
     if not show_done:
         cols["done"] = cols["done"][:10]
@@ -1271,11 +1274,13 @@ def tasks():
     show_form = bool(edit) or request.args.get("new") == "1"
     return render_template("tasks.html", cols=cols, edit=edit, show_done=show_done, show_form=show_form, today=today().isoformat(), repeats=REPEATS,
                            mentions=mentions, step_counts=step_counts(), steps=task_steps(edit["id"]) if edit else [],
-                           focus_id=settings().get("focus_task_id", ""), lanes=TASK_LANES)
+                           focus_id=settings().get("focus_task_id", ""), lanes=TASK_LANES, board_lanes=BOARD_LANES)
 
 
 TASK_STATUSES = ("backlog", "todo", "doing", "done")
 TASK_LANES = [("backlog", "Backlog"), ("todo", "To do"), ("doing", "In progress"), ("done", "Done")]
+# The Tasks board also shows a Recurring column. It's a view of repeating tasks, not a status.
+BOARD_LANES = [("backlog", "Backlog"), ("todo", "To do"), ("doing", "In progress"), ("recurring", "Recurring"), ("done", "Done")]
 REPEATS = {"": "Doesn't repeat", "daily": "Every weekday", "weekly": "Every week", "fortnightly": "Every 2 weeks",
            "monthly": "Every month"}
 
@@ -1345,7 +1350,8 @@ def task_save():
                      "VALUES (:title,:status,:priority,:due,:notes,:repeat,:until,:t)",
                      {**data, "status": status if status in ("backlog", "todo", "doing") else "todo", "t": now().isoformat()})
     db().commit()
-    return redirect(url_for("tasks") + ("#lane-backlog" if status == "backlog" else ""))
+    lane = "backlog" if status == "backlog" else "recurring" if repeat and status in (None, "todo", "doing") else ""
+    return redirect(url_for("tasks") + (f"#lane-{lane}" if lane else ""))
 
 
 @app.route("/tasks/<int:tid>/status", methods=["POST"])
@@ -1608,6 +1614,14 @@ def import_starter(conn, overwrite_settings, data=None, update_notes=False):
     for title in data.get("complete_tasks", []):
         if conn.execute("UPDATE tasks SET status='done', completed_at=? WHERE title=? AND status != 'done'", (stamp, title)).rowcount:
             counts["updated"] += 1
+    # Move existing tasks between lanes: {"move_tasks": [{"title": "Title", "status": "backlog"}]}.
+    # Done tasks are left alone, so a ticked task never comes back.
+    for mv in data.get("move_tasks", []):
+        status = mv.get("status") if isinstance(mv, dict) else None
+        if status in ("backlog", "todo", "doing") and mv.get("title"):
+            if conn.execute("UPDATE tasks SET status=? WHERE title=? AND status NOT IN ('done', ?)",
+                            (status, mv["title"], status)).rowcount:
+                counts["moved"] = counts.get("moved", 0) + 1
     # Swap old tasks for a new one: {"replace_tasks": [{"old": ["Title A", ...], "new": "Title B"}]}.
     # Old tasks that aren't done are deleted, and [[links]] to them now point to the new task.
     for rep in data.get("replace_tasks", []):
@@ -1667,6 +1681,8 @@ def starter_import_route():
             msg += f" Added {counts['accounts']} to Admin."
         if counts.get("removed"):
             msg += f" Replaced {counts['removed']} old task{'s' if counts['removed'] != 1 else ''}."
+        if counts.get("moved"):
+            msg += f" Moved {counts['moved']} task{'s' if counts['moved'] != 1 else ''}."
         flash(msg)
     return redirect(url_for("settings_page") + "#starter")
 
@@ -3195,6 +3211,8 @@ def summarise_counts(c):
         parts.append(f"{c['matched']} linked to meetings")
     if c.get("removed"):
         parts.append(f"{c['removed']} old task{'s' if c['removed'] != 1 else ''} replaced")
+    if c.get("moved"):
+        parts.append(f"{c['moved']} task{'s' if c['moved'] != 1 else ''} moved")
     return ", ".join(parts) or "nothing new"
 
 
@@ -3315,7 +3333,7 @@ def inbox_notice():
     rows = db().execute("SELECT * FROM inbox_files WHERE dismissed=0 ORDER BY id").fetchall()
     if not rows:
         return None
-    total = {"notes": 0, "contacts": 0, "tasks": 0, "links": 0, "accounts": 0, "briefings": 0, "messages": 0, "boards": 0, "updated": 0, "matched": 0, "removed": 0}
+    total = {"notes": 0, "contacts": 0, "tasks": 0, "links": 0, "accounts": 0, "briefings": 0, "messages": 0, "boards": 0, "updated": 0, "matched": 0, "removed": 0, "moved": 0}
     names, errors = [], []
     for r in rows:
         name = r["path"].rsplit("/", 1)[-1]

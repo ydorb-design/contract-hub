@@ -1539,3 +1539,65 @@ kbd { font-family: var(--mono); font-size: 11px; padding: 1px 5px; border-radius
   .lane-jump { overflow-x: auto; scrollbar-width: none; }
   .lane-jump a { flex: 1 0 auto; white-space: nowrap; padding: 6px 12px; }
 }
+
+/* Tasks: Recurring column (a view of repeating tasks, not a status) */
+.board { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, .9fr); }
+.board .column.is-recurring h2::before { background: #f97316; }
+.board .column.is-recurring .task { cursor: default; }
+.board .column.is-recurring .task-title { -webkit-user-select: auto; user-select: auto; }
+.quick-add-repeat select { flex: 0 0 auto; width: auto; min-width: 0; height: 38px; min-height: 38px; padding-top: 0; padding-bottom: 0; padding-right: 28px; background-color: var(--surface-2); border-color: transparent; font-size: 13px; }
+.quick-add-repeat { flex-wrap: wrap; }
+.quick-add-repeat input { flex: 1 1 100%; min-width: 0; }
+.quick-add-repeat select { flex: 1 1 auto; }
+.task .pill-repeat { white-space: normal; line-height: 1.35; padding-top: 2px; padding-bottom: 2px; border-radius: 8px; text-align: left; align-items: flex-start; }
+.task .pill-repeat svg { margin-top: 2px; }
+.task .pill-repeat svg { flex: 0 0 auto; }
+@media (min-width: 720px) and (max-width: 1699px) {
+  .board { gap: var(--space-3); }
+  .board .column { padding: var(--space-3) var(--space-2); }
+}
+@media (min-width: 720px) and (max-width: 1199px) {
+  .board { grid-template-columns: repeat(5, minmax(220px, 1fr)); overflow-x: auto; padding-bottom: var(--space-2); scrollbar-width: thin; }
+}
+@media (min-width: 2400px) {
+  .board { grid-template-columns: 1fr 2fr 1fr 1fr 1fr; }
+}
+
+/* Tasks: floating edit window, docked bottom right (a bottom sheet on phones) */
+.task-panel {
+  position: fixed; right: 24px; bottom: 24px; z-index: 65; width: min(480px, calc(100vw - 48px));
+  max-height: min(74vh, 780px); display: flex; flex-direction: column;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg), 0 0 0 1px rgba(0, 0, 0, .04); animation: panel-in .24s var(--ease);
+}
+body:has(.focus-pill) .task-panel { bottom: 92px; max-height: min(calc(100vh - 200px), 720px); }
+@keyframes panel-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+.task-panel-head { display: flex; align-items: center; gap: var(--space-1); padding: 10px 10px 10px 20px; border-bottom: 1px solid var(--border); flex: 0 0 auto; }
+.task-panel-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 650; display: flex; align-items: baseline; gap: var(--space-2); white-space: nowrap; }
+.task-panel-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 450; font-size: 13.5px; color: var(--text-3); }
+/* The heading only takes focus from script (tabindex -1) so it never needs a ring */
+.task-panel-head h2:focus, .task-panel-head h2:focus-visible { outline: none; box-shadow: none; }
+.task-panel-grip { display: none; }
+.task-panel-body { overflow-y: auto; overscroll-behavior: contain; padding: var(--space-4) var(--space-5) var(--space-5); display: grid; gap: var(--space-5); }
+.task-panel-body .steps { padding-left: 0; }
+.task-panel-body .steps .card-head { padding: 0; margin: 0; }
+.task-panel-body .mentions, .task-panel-body .form-foot { border-top: 1px solid var(--border); padding-top: var(--space-4); }
+.task-panel [data-panel-min] svg { transition: transform .2s var(--ease); }
+.task-panel.is-min [data-panel-min] svg { transform: rotate(180deg); }
+.task-panel.is-min .task-panel-head { border-bottom: 0; }
+.task-panel.is-min { cursor: default; }
+.split.has-panel { padding-bottom: 45vh; }
+@media (min-width: 1920px) { .task-panel { width: 520px; } }
+@media (min-width: 2400px) { .task-panel { width: 560px; right: 32px; bottom: 32px; } }
+@media (max-width: 719px) {
+  .task-panel, body:has(.focus-pill) .task-panel {
+    left: 0; right: 0; bottom: 0; width: auto; max-height: 88dvh; border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    border-bottom: 0; animation-name: sheet-in;
+  }
+  .task-panel-head { position: relative; padding-top: 18px; }
+  .task-panel-grip { display: block; position: absolute; top: 6px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--border-strong); }
+  .task-panel-body { padding: var(--space-4) var(--space-4) calc(var(--space-5) + env(safe-area-inset-bottom)); }
+  .split.has-panel { padding-bottom: 0; }
+  @keyframes sheet-in { from { transform: translateY(100%); } to { transform: none; } }
+}
+@media (prefers-reduced-motion: reduce) { .task-panel { animation: none; } .task-panel [data-panel-min] svg { transition: none; } }
