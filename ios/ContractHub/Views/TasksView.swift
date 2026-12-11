@@ -15,9 +15,12 @@ struct TasksView: View {
         let isOverdue: (HubTask) -> Bool = { $0.overdue || (!($0.dueDate ?? "").isEmpty && $0.dueDate! < today) }
         let overdue = rest.filter(isOverdue)
         let dueToday = rest.filter { !isOverdue($0) && $0.dueDate == today }
-        let upcoming = rest.filter { ($0.dueDate ?? "") > today }
+        // Repeating tasks that aren't due yet get their own section, like the Recurring column on the web.
+        let upcoming = rest.filter { ($0.dueDate ?? "") > today && $0.`repeat`.isEmpty }
+        let recurring = rest.filter { ($0.dueDate ?? "") > today && !$0.`repeat`.isEmpty }
         let someday = rest.filter { ($0.dueDate ?? "").isEmpty }
-        return [("In progress", doing), ("Overdue", overdue), ("Today", dueToday), ("Coming up", upcoming), ("No date", someday), ("Backlog", backlog)]
+        return [("In progress", doing), ("Overdue", overdue), ("Today", dueToday), ("Coming up", upcoming), ("No date", someday),
+                ("Recurring", recurring), ("Backlog", backlog)]
             .filter { !$0.1.isEmpty }
     }
 

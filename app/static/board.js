@@ -103,6 +103,7 @@
   board.addEventListener("pointerdown", function (ev) {
     var card = ev.target.closest("[data-task]");
     if (!card || ev.button > 0 || ev.target.closest("button, a, input, select, textarea, label")) return;
+    if (!card.closest("[data-lane]")) return; // Recurring is a view, so its cards don't drag
     var sx = ev.clientX, sy = ev.clientY, pid = ev.pointerId, touch = ev.pointerType !== "mouse", timer = null, started = false;
     function onMove(e) {
       if (e.pointerId !== pid) return;
@@ -136,7 +137,7 @@
   // Lane jump links on small screens
   document.querySelectorAll("[data-lane-jump]").forEach(function (a) {
     a.addEventListener("click", function (ev) {
-      var lane = board.querySelector('[data-lane="' + a.dataset.laneJump + '"]');
+      var lane = document.getElementById("lane-" + a.dataset.laneJump);
       if (!lane) return;
       ev.preventDefault();
       board.scrollTo({ left: lane.offsetLeft - board.offsetLeft - 16, behavior: "smooth" });
@@ -145,9 +146,80 @@
   // Phones: start on To do, not the backlog (unless the link asks for a lane)
   if (window.matchMedia("(max-width: 719px)").matches) {
     var want = /^#lane-/.test(location.hash) ? location.hash.slice(6) : "todo";
-    var start = board.querySelector('[data-lane="' + want + '"]');
+    var start = document.getElementById("lane-" + want);
     if (start) board.scrollLeft = start.offsetLeft - board.offsetLeft - 16;
   }
   board.addEventListener("click", function (ev) { if (suppressClick) { ev.preventDefault(); ev.stopPropagation(); } }, true);
   board.addEventListener("contextmenu", function (ev) { if (ev.target.closest("[data-task]") && ev.pointerType !== "mouse") ev.preventDefault(); });
+})();
+
+// Tasks: the floating edit window. Esc or the close button shuts it (asking first if
+// there are unsaved changes), the chevron minimises it, and the board keeps its scroll
+// position when the page reloads to open or close a task.
+(function () {
+  var KEY = "hub-tasks-scroll";
+  var board = document.querySelector(".board");
+  window.addEventListener("pagehide", function () {
+    try { sessionStorage.setItem(KEY, JSON.stringify({ y: window.scrollY, x: board ? board.scrollLeft : 0 })); } catch (e) {}
+  });
+  var fromTasks = false;
+  try { fromTasks = document.referrer && new URL(document.referrer).pathname === location.pathname; } catch (e) {}
+  if (fromTasks && !location.hash) {
+    try {
+      var pos = JSON.parse(sessionStorage.getItem(KEY) || "null");
+      if (pos) { window.scrollTo(0, pos.y); if (board) board.scrollLeft = pos.x; }
+    } catch (e) {}
+  }
+
+  var panel = document.querySelector("[data-task-panel]");
+  if (!panel) return;
+  var body = panel.querySelector(".task-panel-body");
+  var minBtn = panel.querySelector("[data-panel-min]");
+  var closeLink = panel.querySelector("[data-panel-close]");
+  var form = panel.querySelector("form");
+
+  function dirty() {
+    if (!form) return false;
+    return Array.prototype.some.call(form.elements, function (el) {
+      if (el.type === "hidden" || !el.name) return false;
+      if (el.tagName === "SELECT") return Array.prototype.some.call(el.options, function (o) { return o.selected !== o.defaultSelected; });
+      return el.value !== el.defaultValue;
+    }) || !!(panel.querySelector("#step-new") && panel.querySelector("#step-new").value.trim());
+  }
+  function close() {
+    if (dirty() && !window.confirm("Discard your changes to this task?")) return;
+    window.location.assign(closeLink.href);
+  }
+  closeLink.addEventListener("click", function (ev) { ev.preventDefault(); close(); });
+  if (form) form.addEventListener("submit", function () { form.dataset.saving = "1"; });
+
+  minBtn.addEventListener("click", function () {
+    var min = !panel.classList.contains("is-min");
+    panel.classList.toggle("is-min", min);
+    body.hidden = min;
+    minBtn.setAttribute("aria-expanded", String(!min));
+    minBtn.title = min ? "Expand" : "Minimise";
+    minBtn.querySelector(".sr-only").textContent = min ? "Expand" : "Minimise";
+  });
+  panel.querySelector(".task-panel-head h2").addEventListener("click", function () {
+    if (panel.classList.contains("is-min")) minBtn.click();
+  });
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key !== "Escape" || ev.defaultPrevented || document.body.classList.contains("is-board-dragging")) return;
+    var menu = document.querySelector(".wl-menu");
+    if (menu && menu.offsetParent !== null) return; // let the [[link]] menu close first
+    close();
+  });
+
+  // Only show "Repeat until" and the hint once a repeat is picked
+  var rep = panel.querySelector("#t-rep");
+  function syncRepeat() {
+    panel.querySelectorAll("[data-repeat-only]").forEach(function (el) { el.hidden = !rep.value; });
+  }
+  if (rep) { rep.addEventListener("change", syncRepeat); syncRepeat(); }
+
+  // Move focus into the window so keyboard and screen reader users land in it
+  var target = panel.hasAttribute("data-new") ? panel.querySelector("#t-title") : panel.querySelector("#task-panel-h");
+  if (target && !/^#steps/.test(location.hash)) target.focus({ preventScroll: true });
 })();
